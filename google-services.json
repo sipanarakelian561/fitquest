@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "259270877581",
+    "project_id": "fitquest-6fef1",
+    "storage_bucket": "fitquest-6fef1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:259270877581:android:0c7e32eceee550bb685dc4",
+        "android_client_info": {
+          "package_name": "com.fitquest.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD37ayqhG2QYqtQ8p9u0ARb0LAxnx1xu18"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

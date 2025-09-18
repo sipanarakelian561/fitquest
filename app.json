@@ -1,4 +1,23 @@
 {
-  "name": "fitquest",
-  "slug": "fitquest"
+  "expo": {
+    "name": "FitQuest",
+    "slug": "fitquest",
+    "plugins": [],
+    "ios": {
+      "bundleIdentifier": "com.fitquest.app",
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.fitquest.app",
+      "googleServicesFile": "./google-services.json"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
+      }
+    }
+  }
 }
