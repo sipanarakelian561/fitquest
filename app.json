@@ -7,7 +7,9 @@
       "bundleIdentifier": "com.fitquest.app",
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSHealthShareUsageDescription": "FitQuest reads your steps, heart rate, and active energy to track progress.",
+        "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save."
       }
     },
     "android": {
