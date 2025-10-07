@@ -26,7 +26,7 @@ export default function ProfileCreationScreen({ navigation }: ProfileCreationScr
   const [weight, setWeight] = useState('');
   const [fitnessGoal, setFitnessGoal] = useState('');
   const [loading, setLoading] = useState(false);
-  const { user } = useAuth();
+  const { user, refreshProfileStatus } = useAuth();
 
   const fitnessGoals = [
     'Weight Loss',
@@ -62,13 +62,18 @@ export default function ProfileCreationScreen({ navigation }: ProfileCreationScr
 
       await setDoc(doc(db, 'users', user.uid), userProfile);
       
+      // Refresh profile status to trigger navigation
+      await refreshProfileStatus();
+      
       Alert.alert(
         'Success!', 
         'Your profile has been created successfully!',
         [
           {
             text: 'Continue',
-            onPress: () => navigation.navigate('Home'),
+            onPress: () => {
+              // Navigation will be handled automatically by AuthContext
+            },
           },
         ]
       );
