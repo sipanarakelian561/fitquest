@@ -1,25 +1,28 @@
 {
   "expo": {
-    "name": "FitQuest",
-    "slug": "fitquest",
-    "plugins": [],
     "ios": {
-      "bundleIdentifier": "com.fitquest.app",
+      "bundleIdentifier": "com.sipanarakelian.fitquest",
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSHealthShareUsageDescription": "FitQuest reads your steps, heart rate, and active energy to track progress.",
         "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save."
+      },
+      "entitlements": {
+        "com.apple.developer.healthkit": true
+      },
+      "android": {
+        "package": "com.fitquest.app",
+        "googleServicesFile": "./google-services.json"
+      },
+      "extra": {
+        "eas": {
+          "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
+        }
       }
     },
     "android": {
-      "package": "com.fitquest.app",
-      "googleServicesFile": "./google-services.json"
-    },
-    "extra": {
-      "eas": {
-        "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
-      }
+      "package": "com.sipanarakelian.fitquest"
     }
   }
 }
