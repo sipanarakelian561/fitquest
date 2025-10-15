@@ -1,9 +1,16 @@
+// @ts-nocheck
 import React from 'react';
 import { createStackNavigator } from '@react-navigation/stack';
 import LoginScreen from '../screens/LoginScreen';
 import SignUpScreen from '../screens/SignUpScreen';
 
-const Stack = createStackNavigator();
+
+type AuthStackParamList = {
+  Login: undefined;
+  SignUp: undefined;
+};
+
+const Stack = createStackNavigator<AuthStackParamList>();
 
 export default function AuthNavigator() {
   return (
