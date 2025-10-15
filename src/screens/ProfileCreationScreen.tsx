@@ -190,7 +190,10 @@ export default function ProfileCreationScreen({ navigation }: ProfileCreationScr
 
           <TouchableOpacity
             style={[styles.button, styles.skipButton]}
-            onPress={() => navigation.navigate('Home')}
+            onPress={() => {
+              // Navigation will be handled automatically by AuthContext
+              // when profileCreated becomes true
+            }}
           >
             <Text style={styles.skipButtonText}>Skip for now</Text>
           </TouchableOpacity>

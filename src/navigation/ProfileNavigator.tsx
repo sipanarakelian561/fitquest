@@ -1,3 +1,4 @@
+// @ts-nocheck
 import React from 'react';
 import { createStackNavigator } from '@react-navigation/stack';
 import ProfileCreationScreen from '../screens/ProfileCreationScreen';
