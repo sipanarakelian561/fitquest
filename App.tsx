@@ -4,9 +4,12 @@ import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 import AuthNavigator from './src/navigation/AuthNavigator';
 import AppNavigator from './src/navigation/AppNavigator';
+import ProfileNavigator from './src/navigation/ProfileNavigator';
 
 function AppContent() {
-  const { user, loading } = useAuth();
+  const { user, loading, profileCreated } = useAuth();
+
+  console.log('App render - user:', !!user, 'profileCreated:', profileCreated, 'loading:', loading);
 
   if (loading) {
     return null; // You can add a loading screen here
@@ -14,7 +17,11 @@ function AppContent() {
 
   return (
     <NavigationContainer>
-      {user ? <AppNavigator /> : <AuthNavigator />}
+      {user ? (
+        profileCreated ? <AppNavigator /> : <ProfileNavigator />
+      ) : (
+        <AuthNavigator />
+      )}
     </NavigationContainer>
   );
 }
