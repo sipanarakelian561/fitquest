@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,15 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 // @ts-nocheck
 
@@ -27,77 +36,194 @@ interface Mission {
   reward: string;
   completed: boolean;
   deadline?: string;
+  claimed?: boolean;
 }
 
 export default function MissionsScreen({ navigation }: MissionsScreenProps) {
+  const { user } = useAuth();
   const [selectedType, setSelectedType] = useState('all');
+  const [missions, setMissions] = useState<Mission[]>([]);
 
   const types = ['all', 'daily', 'weekly', 'monthly', 'special'];
 
-  const missions: Mission[] = [
+  const missionTemplates: Mission[] = [
     {
-      id: '1',
+      id: 'daily-steps',
       title: 'Daily Steps Goal',
       description: 'Walk 10,000 steps today',
       type: 'daily',
-      progress: 8432,
+      progress: 0,
       target: 10000,
       reward: '50 XP + Energy Boost',
       completed: false,
     },
     {
-      id: '2',
+      id: 'daily-morning-workout',
       title: 'Morning Workout',
       description: 'Complete a 30-minute morning workout',
       type: 'daily',
-      progress: 1,
+      progress: 0,
       target: 1,
       reward: '100 XP + Protein Shake',
-      completed: true,
+      completed: false,
     },
     {
-      id: '3',
+      id: 'weekly-cardio',
       title: 'Weekly Cardio Challenge',
       description: 'Complete 5 cardio sessions this week',
       type: 'weekly',
-      progress: 3,
+      progress: 0,
       target: 5,
       reward: '500 XP + Cardio Badge',
       completed: false,
       deadline: '3 days left',
     },
     {
-      id: '4',
+      id: 'daily-hydration',
       title: 'Hydration Master',
       description: 'Drink 8 glasses of water today',
       type: 'daily',
-      progress: 5,
+      progress: 0,
       target: 8,
       reward: '75 XP + Hydration Boost',
       completed: false,
     },
     {
-      id: '5',
+      id: 'monthly-streak',
       title: 'Monthly Fitness Streak',
       description: 'Work out for 20 days this month',
       type: 'monthly',
-      progress: 12,
+      progress: 0,
       target: 20,
       reward: '2000 XP + Streak Master Badge',
       completed: false,
       deadline: '18 days left',
     },
     {
-      id: '6',
+      id: 'special-new-year',
       title: 'New Year Resolution',
       description: 'Complete 100 workouts this year',
       type: 'special',
-      progress: 23,
+      progress: 0,
       target: 100,
       reward: '10000 XP + Resolution Badge',
       completed: false,
     },
   ];
+
+  const getWeekKey = (d: Date) => {
+    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = date.getUTCDay() || 7;
+    date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(date.getUTCFullYear(),0,1));
+    const weekNo = Math.ceil((((date as any) - (yearStart as any)) / 86400000 + 1)/7);
+    return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2,'0')}`;
+  };
+
+  const getPeriodKey = (type: string, now = new Date()) => {
+    if (type === 'daily') {
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    }
+    if (type === 'weekly') {
+      return getWeekKey(now);
+    }
+    if (type === 'monthly') {
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      return `${yyyy}-${mm}`;
+    }
+    return 'all-time';
+  };
+
+  useEffect(() => {
+    if (!user) {
+      setMissions([]);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'missions');
+    const unsubscribe = onSnapshot(ref, async (snapshot) => {
+      if (snapshot.empty) {
+        // Seed from templates
+        await Promise.all(
+          missionTemplates.map((m) =>
+            setDoc(doc(db, 'users', user.uid, 'missions', m.id), {
+              title: m.title,
+              description: m.description,
+              type: m.type,
+              progress: 0,
+              target: m.target,
+              reward: m.reward,
+              completed: false,
+              deadline: m.deadline ?? null,
+              claimed: false,
+              periodKey: getPeriodKey(m.type),
+            }, { merge: true })
+          )
+        );
+        return; // next snapshot will populate
+      }
+      const list: Mission[] = [];
+      const updates: Promise<any>[] = [];
+      snapshot.forEach((d) => {
+        const data: any = d.data();
+        // Reset progress if period changed
+        const currentKey = getPeriodKey(data.type);
+        if (data.type && data.periodKey && data.periodKey !== currentKey) {
+          updates.push(updateDoc(doc(db, 'users', user.uid, 'missions', d.id), {
+            progress: 0,
+            completed: false,
+            claimed: false,
+            periodKey: currentKey,
+          }));
+        } else if (data.type && !data.periodKey) {
+          updates.push(updateDoc(doc(db, 'users', user.uid, 'missions', d.id), {
+            periodKey: currentKey,
+          }));
+        }
+        list.push({
+          id: d.id,
+          title: data.title,
+          description: data.description,
+          type: data.type,
+          progress: Number(data.progress ?? 0),
+          target: Number(data.target ?? 1),
+          reward: data.reward,
+          completed: Boolean(data.completed),
+          deadline: data.deadline ?? undefined,
+          claimed: Boolean(data.claimed),
+        });
+      });
+      if (updates.length > 0) {
+        try { await Promise.all(updates); } catch {}
+      }
+      // Ensure new templates exist
+      const existing = new Set(list.map(m => m.id));
+      const toCreate = missionTemplates.filter(t => !existing.has(t.id));
+      if (toCreate.length > 0) {
+        await Promise.all(
+          toCreate.map((m) =>
+            setDoc(doc(db, 'users', user.uid, 'missions', m.id), {
+              title: m.title,
+              description: m.description,
+              type: m.type,
+              progress: 0,
+              target: m.target,
+              reward: m.reward,
+              completed: false,
+              deadline: m.deadline ?? null,
+              claimed: false,
+              periodKey: getPeriodKey(m.type),
+            }, { merge: true })
+          )
+        );
+      }
+      setMissions(list);
+    });
+    return unsubscribe;
+  }, [user]);
 
   const getTypeColor = (type: string) => {
     switch (type) {
@@ -117,14 +243,64 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
     selectedType === 'all' || mission.type === selectedType
   );
 
+  const LEVEL_TABLE = [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500]; // cumulative XP thresholds per level index
+
   const claimReward = (mission: Mission) => {
     Alert.alert(
       'Claim Reward',
       `Congratulations! You've completed "${mission.title}"!\n\nReward: ${mission.reward}`,
       [
-        { text: 'Claim', onPress: () => {
-          // Handle reward claiming logic
-          Alert.alert('Success', 'Reward claimed successfully!');
+        { text: 'Claim', onPress: async () => {
+          if (!user) return;
+          try {
+            await updateDoc(doc(db, 'users', user.uid, 'missions', mission.id), { claimed: true });
+            // Log recent activity
+            try {
+              await setDoc(doc(collection(db, 'users', user.uid, 'activity')), {
+                type: 'mission_claim',
+                title: 'Mission reward claimed',
+                description: mission.title,
+                createdAt: new Date(),
+              });
+            } catch {}
+            // Parse XP from reward string like "100 XP + ..."
+            const xpMatch = /([0-9]+)\s*XP/i.exec(mission.reward);
+            const gained = xpMatch ? parseInt(xpMatch[1], 10) : 0;
+            if (gained > 0) {
+              const userRef = doc(db, 'users', user.uid);
+              // Read current
+              // @ts-ignore
+              const snap = await (await import('firebase/firestore')).getDoc(userRef);
+              const data: any = snap.exists() ? snap.data() : {};
+              const currentXp = Number(data.xp ?? 0);
+              const currentLevel = Number(data.level ?? 1);
+              const newXp = currentXp + gained;
+              // Determine new level based on thresholds
+              let nextLevel = currentLevel;
+              let nextThreshold = LEVEL_TABLE[Math.min(LEVEL_TABLE.length - 1, currentLevel)];
+              // Expand thresholds if needed
+              while (newXp >= nextThreshold && nextLevel < 99) {
+                nextLevel += 1;
+                nextThreshold = LEVEL_TABLE[nextLevel] ?? (LEVEL_TABLE[LEVEL_TABLE.length - 1] + (nextLevel - (LEVEL_TABLE.length - 1)) * 1000);
+              }
+              await updateDoc(userRef, { xp: newXp, level: nextLevel });
+              // Activity + popup on level up
+              if (nextLevel > currentLevel) {
+                try {
+                  await setDoc(doc(collection(db, 'users', user.uid, 'activity')), {
+                    type: 'level_up',
+                    title: `Level Up!`,
+                    description: `You reached level ${nextLevel}`,
+                    createdAt: new Date(),
+                  });
+                } catch {}
+                Alert.alert('Level Up!', `You reached level ${nextLevel}!`);
+              }
+            }
+            Alert.alert('Success', 'Reward claimed successfully!');
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to claim reward');
+          }
         }},
       ]
     );
@@ -140,15 +316,21 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       {/* Progress Overview */}
       <View style={styles.progressContainer}>
         <View style={styles.progressItem}>
-          <Text style={styles.progressValue}>2/4</Text>
+          <Text style={styles.progressValue}>
+            {missions.filter(m => m.type === 'daily' && m.completed).length}/{missions.filter(m => m.type === 'daily').length}
+          </Text>
           <Text style={styles.progressLabel}>Daily Missions</Text>
         </View>
         <View style={styles.progressItem}>
-          <Text style={styles.progressValue}>1/2</Text>
+          <Text style={styles.progressValue}>
+            {missions.filter(m => m.type === 'weekly' && m.completed).length}/{missions.filter(m => m.type === 'weekly').length}
+          </Text>
           <Text style={styles.progressLabel}>Weekly Missions</Text>
         </View>
         <View style={styles.progressItem}>
-          <Text style={styles.progressValue}>12/20</Text>
+          <Text style={styles.progressValue}>
+            {missions.filter(m => m.type === 'monthly' && m.completed).length}/{missions.filter(m => m.type === 'monthly').length}
+          </Text>
           <Text style={styles.progressLabel}>Monthly Goal</Text>
         </View>
       </View>
@@ -220,7 +402,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
             </View>
 
             {/* Action Button */}
-            {mission.completed ? (
+            {mission.completed && !mission.claimed ? (
               <TouchableOpacity 
                 style={styles.claimButton}
                 onPress={() => claimReward(mission)}

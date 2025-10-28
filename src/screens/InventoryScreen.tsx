@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,9 @@ import {
   Dimensions,
   TextInput,
 } from 'react-native';
+import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 const { width } = Dimensions.get('window');
 
@@ -22,56 +25,99 @@ interface InventoryItem {
   rarity: 'common' | 'rare' | 'epic' | 'legendary';
   quantity: number;
   description: string;
+  equipped?: boolean;
 }
 
 export default function InventoryScreen({ navigation }: InventoryScreenProps) {
+  const { user } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
 
   const categories = ['all', 'equipment', 'consumables', 'achievements', 'special'];
 
-  const inventoryItems: InventoryItem[] = [
-    {
-      id: '1',
-      name: 'Protein Shake',
-      category: 'consumables',
-      rarity: 'common',
-      quantity: 5,
-      description: 'Increases muscle recovery by 20%',
-    },
-    {
-      id: '2',
-      name: 'Dumbbells',
-      category: 'equipment',
-      rarity: 'rare',
-      quantity: 1,
-      description: 'Unlocks advanced strength training',
-    },
-    {
-      id: '3',
-      name: 'Energy Drink',
-      category: 'consumables',
-      rarity: 'common',
-      quantity: 3,
-      description: 'Boosts workout intensity',
-    },
-    {
-      id: '4',
-      name: 'First Workout Badge',
-      category: 'achievements',
-      rarity: 'epic',
-      quantity: 1,
-      description: 'Completed your first workout!',
-    },
-    {
-      id: '5',
-      name: 'Legendary Gym Pass',
-      category: 'special',
-      rarity: 'legendary',
-      quantity: 1,
-      description: 'Access to premium gym features',
-    },
-  ];
+  useEffect(() => {
+    if (!user) {
+      setInventoryItems([]);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'inventory');
+    const unsubscribe = onSnapshot(ref, (snapshot) => {
+      const list: InventoryItem[] = [];
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          name: data.name ?? 'Unknown Item',
+          category: data.category ?? 'consumables',
+          rarity: (data.rarity ?? 'common') as InventoryItem['rarity'],
+          quantity: Number(data.quantity ?? 1),
+          description: data.description ?? '',
+          equipped: Boolean(data.equipped),
+        });
+      });
+      setInventoryItems(list);
+    });
+    return unsubscribe;
+  }, [user]);
+
+  // Seed default workout-related items if none exist
+  useEffect(() => {
+    if (!user) return;
+    if (inventoryItems.length > 0) return;
+    const defaults: Omit<InventoryItem, 'id'>[] = [
+      { name: 'Water Bottle', category: 'consumables', rarity: 'common', quantity: 1, description: 'Stay hydrated during workouts', equipped: false },
+      { name: 'Dumbbells', category: 'equipment', rarity: 'rare', quantity: 1, description: 'Strength training accessory', equipped: false },
+      { name: 'Weight Plates', category: 'equipment', rarity: 'rare', quantity: 2, description: 'Adjustable weights for bars', equipped: false },
+      { name: 'Yoga Mat', category: 'equipment', rarity: 'common', quantity: 1, description: 'Comfort and grip for floor exercises', equipped: false },
+      { name: 'Resistance Bands', category: 'equipment', rarity: 'common', quantity: 3, description: 'Versatile resistance training', equipped: false },
+    ];
+    defaults.forEach(async (it) => {
+      const id = `${it.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`;
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'inventory', id), it, { merge: true });
+      } catch {}
+    });
+  }, [user, inventoryItems.length]);
+
+  const toggleEquip = async (item: InventoryItem) => {
+    if (!user) return;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'inventory', item.id), { equipped: !item.equipped });
+    } catch {}
+  };
+
+  const useItem = async (item: InventoryItem) => {
+    if (!user) return;
+    // Only implement hydration use for water bottle
+    const nameLower = item.name.toLowerCase();
+    const isWater = nameLower.includes('water');
+    try {
+      await addDoc(collection(db, 'users', user.uid, 'activity'), {
+        type: isWater ? 'hydration' : 'item_use',
+        title: isWater ? 'Drank Water' : 'Used Item',
+        description: item.name,
+        createdAt: serverTimestamp(),
+      });
+    } catch {}
+    if (isWater) {
+      // Increment daily hydration mission
+      try {
+        const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
+        const snap = await getDoc(missionRef);
+        if (snap.exists()) {
+          const data: any = snap.data();
+          const current = Number(data.progress ?? 0);
+          const target = Number(data.target ?? 8);
+          const next = current + 1;
+          await updateDoc(missionRef, {
+            progress: next,
+            completed: next >= target,
+          });
+        }
+      } catch {}
+    }
+  };
 
   const getRarityColor = (rarity: string) => {
     switch (rarity) {
@@ -132,7 +178,7 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
       {/* Inventory Grid */}
       <View style={styles.inventoryGrid}>
         {filteredItems.map((item) => (
-          <TouchableOpacity key={item.id} style={styles.itemCard}>
+          <View key={item.id} style={styles.itemCard}>
             <View style={styles.itemHeader}>
               <Text style={styles.itemName}>{item.name}</Text>
               <View style={[styles.rarityBadge, { backgroundColor: getRarityColor(item.rarity) }]}>
@@ -143,10 +189,20 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
             <Text style={styles.itemDescription}>{item.description}</Text>
             
             <View style={styles.itemFooter}>
-              <Text style={styles.itemCategory}>{item.category}</Text>
+              <Text style={styles.itemCategory}>{item.category}{item.equipped ? ' • equipped' : ''}</Text>
               <Text style={styles.itemQuantity}>x{item.quantity}</Text>
             </View>
-          </TouchableOpacity>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
+              <TouchableOpacity onPress={() => toggleEquip(item)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#3498db' }}>
+                <Text style={{ color: '#fff', fontWeight: '600' }}>{item.equipped ? 'Unequip' : 'Equip'}</Text>
+              </TouchableOpacity>
+              {item.category === 'consumables' && item.name.toLowerCase().includes('water') && (
+                <TouchableOpacity onPress={() => useItem(item)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#27ae60' }}>
+                  <Text style={{ color: '#fff', fontWeight: '600' }}>Drink</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
         ))}
       </View>
 
