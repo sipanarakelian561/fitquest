@@ -30,7 +30,7 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  const { user, refreshProfileStatus } = useAuth();
+  const { user, refreshProfileStatus, logout } = useAuth();
 
   const fitnessGoals = [
     'Weight Loss',
@@ -141,9 +141,12 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
       'Are you sure you want to logout?',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Logout', style: 'destructive', onPress: () => {
-          // Handle logout logic here
-          navigation.navigate('Login');
+        { text: 'Logout', style: 'destructive', onPress: async () => {
+          try {
+            await logout();
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to logout');
+          }
         }},
       ]
     );
