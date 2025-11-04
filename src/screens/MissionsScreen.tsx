@@ -239,6 +239,43 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
     return Math.min((progress / target) * 100, 100);
   };
 
+  const getDaysLeftInWeek = (now: Date) => {
+    const day = now.getDay(); // 0=Sun ... 6=Sat
+    const daysLeft = (7 - day) % 7; // days until Sunday
+    return daysLeft;
+  };
+
+  const getDaysLeftInMonth = (now: Date) => {
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    return Math.max(0, lastDay - now.getDate());
+  };
+
+  const getDaysLeftInYear = (now: Date) => {
+    const end = new Date(now.getFullYear(), 11, 31);
+    const oneDay = 24 * 60 * 60 * 1000;
+    return Math.max(0, Math.ceil((end.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / oneDay));
+  };
+
+  const getDeadlineText = (mission: Mission) => {
+    const now = new Date();
+    if (mission.type === 'weekly') {
+      const days = getDaysLeftInWeek(now);
+      return days === 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`;
+    }
+    if (mission.type === 'monthly') {
+      const days = getDaysLeftInMonth(now);
+      return days === 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`;
+    }
+    // Treat special as yearly for deadline purposes
+    if (mission.type === 'special') {
+      const days = getDaysLeftInYear(now);
+      return days === 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`;
+    }
+    return undefined;
+  };
+
   const filteredMissions = missions.filter(mission => 
     selectedType === 'all' || mission.type === selectedType
   );
@@ -396,9 +433,12 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
                 <Text style={styles.rewardIcon}>🎁</Text>
                 <Text style={styles.rewardText}>{mission.reward}</Text>
               </View>
-              {mission.deadline && (
-                <Text style={styles.deadlineText}>{mission.deadline}</Text>
-              )}
+              {(() => {
+                const deadline = getDeadlineText(mission);
+                return deadline ? (
+                  <Text style={styles.deadlineText}>{deadline}</Text>
+                ) : null;
+              })()}
             </View>
 
             {/* Action Button */}
