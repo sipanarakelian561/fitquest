@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,19 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  updateDoc,
+  where,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 const { width } = Dimensions.get('window');
 
@@ -38,9 +51,102 @@ interface WorkoutPlan {
 }
 
 export default function WorkoutsScreen({ navigation }: WorkoutsScreenProps) {
+  const { user } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedDifficulty, setSelectedDifficulty] = useState('all');
   const [activeWorkout, setActiveWorkout] = useState<WorkoutPlan | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [totalWorkouts, setTotalWorkouts] = useState(0);
+  const [totalMinutes, setTotalMinutes] = useState(0);
+  const [totalCalories, setTotalCalories] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [equipped, setEquipped] = useState<string[]>([]);
+  const [workoutsTodayCount, setWorkoutsTodayCount] = useState(0);
+  const [activeStartAt, setActiveStartAt] = useState<number | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const formatSeconds = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const completeCurrentWorkout = async () => {
+    if (!user || !activeWorkout || !activeSessionId) return;
+    try {
+      const plannedSeconds = (activeWorkout.duration ?? 0) * 60;
+      const startedMs = activeStartAt ?? Date.now();
+      const elapsedSeconds = Math.min(plannedSeconds, Math.max(0, Math.floor((Date.now() - startedMs) / 1000)));
+      const actualMinutes = Math.max(0, Math.round(elapsedSeconds / 60));
+      const calories = Math.round((activeWorkout.calories ?? 0) * (elapsedSeconds / Math.max(1, plannedSeconds)));
+      await updateDoc(doc(db, 'users', user.uid, 'workoutSessions', activeSessionId), {
+        completed: true,
+        endedAt: serverTimestamp(),
+        durationMinutes: actualMinutes,
+        calories,
+      });
+      try {
+        await addDoc(collection(db, 'users', user.uid, 'activity'), {
+          type: 'workout_complete',
+          title: 'Workout completed',
+          description: activeWorkout.name,
+          calories,
+          createdAt: serverTimestamp(),
+        });
+      } catch {}
+      // Update mission progress
+      try {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const dateKey = `${yyyy}-${mm}-${dd}`;
+        await updateMissionsOnWorkoutComplete(activeWorkout, dateKey);
+      } catch {}
+    } catch {}
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setActiveWorkout(null);
+    setActiveSessionId(null);
+    setActiveStartAt(null);
+    setRemainingSeconds(0);
+    setIsPaused(false);
+    Alert.alert('Workout Completed!', 'Great job! Your workout has been saved.');
+  };
+
+  const updateMissionsOnWorkoutComplete = async (workout: WorkoutPlan, dateKey: string) => {
+    if (!user) return;
+    // Helper to increment mission and mark completed if meets target
+    const incrementMission = async (missionId: string, options?: { uniqueByDate?: boolean }) => {
+      const missionRef = doc(db, 'users', user.uid, 'missions', missionId);
+      const snap = await getDoc(missionRef);
+      if (!snap.exists()) return;
+      const data: any = snap.data();
+      if (options?.uniqueByDate && data.lastUpdatedDateKey === dateKey) return;
+      const current = Number(data.progress ?? 0);
+      const target = Number(data.target ?? 1);
+      const next = current + 1;
+      const update: any = {
+        progress: next,
+        completed: next >= target,
+      };
+      if (options?.uniqueByDate) update.lastUpdatedDateKey = dateKey;
+      await updateDoc(missionRef, update);
+    };
+
+    // Daily: morning workout (simplified to any workout completion)
+    await incrementMission('daily-morning-workout');
+    // Weekly: cardio challenge only when workout is cardio
+    if (workout.category === 'cardio') {
+      await incrementMission('weekly-cardio');
+    }
+    // Monthly: streak of workout days (increment only once per day)
+    await incrementMission('monthly-streak', { uniqueByDate: true });
+  };
 
   const categories = ['all', 'cardio', 'strength', 'yoga', 'hiit', 'pilates'];
   const difficulties = ['all', 'beginner', 'intermediate', 'advanced'];
@@ -216,33 +322,253 @@ export default function WorkoutsScreen({ navigation }: WorkoutsScreenProps) {
     return matchesCategory && matchesDifficulty;
   });
 
+  useEffect(() => {
+    if (!user) {
+      setTotalWorkouts(0);
+      setTotalMinutes(0);
+      setTotalCalories(0);
+      setStreak(0);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'workoutSessions');
+    const q = query(ref, where('completed', '==', true));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      let count = 0;
+      let minutes = 0;
+      let calories = 0;
+      const daysWithWorkouts = new Set<string>();
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        count += 1;
+        minutes += Number(data.durationMinutes ?? 0);
+        calories += Number(data.calories ?? 0);
+        const d = (data.endedAt?.toDate?.() ?? data.startedAt?.toDate?.() ?? new Date());
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        daysWithWorkouts.add(key);
+      });
+      setTotalWorkouts(count);
+      setTotalMinutes(minutes);
+      setTotalCalories(calories);
+      // Compute simple daily streak up to today
+      let s = 0;
+      const today = new Date();
+      for (;;) {
+        const d = new Date();
+        d.setDate(today.getDate() - s);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (daysWithWorkouts.has(key)) {
+          s += 1;
+        } else {
+          break;
+        }
+      }
+      setStreak(s);
+    });
+    return unsubscribe;
+  }, [user]);
+
+  // Workout timer
+  useEffect(() => {
+    if (activeWorkout && activeStartAt != null && !isPaused) {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      timerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - activeStartAt) / 1000);
+        const total = (activeWorkout?.duration ?? 0) * 60;
+        const rem = Math.max(0, total - elapsed);
+        setRemainingSeconds(rem);
+        if (rem === 0) {
+          if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
+          completeCurrentWorkout();
+        }
+      }, 1000);
+      return () => {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+      };
+    } else {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    }
+  }, [activeWorkout, activeStartAt, isPaused]);
+
+  // Count workouts started today (increments on start, regardless of completion)
+  useEffect(() => {
+    if (!user) {
+      setWorkoutsTodayCount(0);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'workoutSessions');
+    const unsub = onSnapshot(ref, (snapshot) => {
+      let count = 0;
+      const today = new Date();
+      const y = today.getFullYear();
+      const m = today.getMonth();
+      const d = today.getDate();
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        const started = data.startedAt?.toDate?.() ?? null;
+        if (!started) return;
+        if (started.getFullYear() === y && started.getMonth() === m && started.getDate() === d) {
+          count += 1;
+        }
+      });
+      setWorkoutsTodayCount(count);
+    });
+    return unsub;
+  }, [user]);
+
+  // Listen to equipped inventory
+  useEffect(() => {
+    if (!user) {
+      setEquipped([]);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'inventory');
+    const q = query(ref, where('equipped', '==', true));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const names: string[] = [];
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        names.push(data.name);
+      });
+      setEquipped(names);
+    });
+    return unsub;
+  }, [user]);
+
   const startWorkout = (workout: WorkoutPlan) => {
+    if (!user) {
+      Alert.alert('Not signed in', 'Please sign in to start a workout.');
+      return;
+    }
     Alert.alert(
       'Start Workout',
       `Ready to start "${workout.name}"?\n\nDuration: ${workout.duration} minutes\nCalories: ~${workout.calories}`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Start', onPress: () => {
-          setActiveWorkout(workout);
-          // Navigate to workout execution screen or start timer
-          Alert.alert('Workout Started!', 'Good luck with your workout!');
+        { text: 'Start', onPress: async () => {
+          try {
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const todayKey = `${yyyy}-${mm}-${dd}`;
+            const docRef = await addDoc(collection(db, 'users', user.uid, 'workoutSessions'), {
+              workoutId: workout.id,
+              name: workout.name,
+              category: workout.category,
+              difficulty: workout.difficulty,
+              plannedDuration: workout.duration,
+              plannedCalories: workout.calories,
+              startedAt: serverTimestamp(),
+              dateKey: todayKey,
+              completed: false,
+            });
+            setActiveWorkout(workout);
+            setActiveSessionId(docRef.id);
+            setActiveStartAt(Date.now());
+            setRemainingSeconds(workout.duration * 60);
+            setIsPaused(false);
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to start workout');
+          }
         }},
       ]
     );
   };
 
   const stopWorkout = () => {
+    if (!user || !activeWorkout || !activeSessionId) {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setActiveWorkout(null);
+      setActiveSessionId(null);
+      setActiveStartAt(null);
+      setRemainingSeconds(0);
+      return;
+    }
     Alert.alert(
       'Stop Workout',
       'Are you sure you want to stop the current workout?',
       [
         { text: 'Continue', style: 'cancel' },
-        { text: 'Stop', style: 'destructive', onPress: () => {
+        { text: 'Stop', style: 'destructive', onPress: async () => {
+          try {
+            const plannedSeconds = (activeWorkout.duration ?? 0) * 60;
+            const startedMs = activeStartAt ?? Date.now();
+            const elapsedSeconds = Math.min(plannedSeconds, Math.max(0, Math.floor((Date.now() - startedMs) / 1000)));
+            const actualMinutes = Math.max(0, Math.round(elapsedSeconds / 60));
+            const calories = Math.round((activeWorkout.calories ?? 0) * (elapsedSeconds / Math.max(1, plannedSeconds)));
+            await updateDoc(doc(db, 'users', user.uid, 'workoutSessions', activeSessionId), {
+              completed: true,
+              endedAt: serverTimestamp(),
+              durationMinutes: actualMinutes,
+              calories,
+            });
+            // Log recent activity
+            try {
+              await addDoc(collection(db, 'users', user.uid, 'activity'), {
+                type: 'workout_complete',
+                title: 'Workout completed',
+                description: activeWorkout.name,
+                calories,
+                createdAt: serverTimestamp(),
+              });
+            } catch {}
+          } catch (e: any) {
+            // swallow; stats listener will reflect when available.
+          }
+          try {
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const dateKey = `${yyyy}-${mm}-${dd}`;
+            await updateMissionsOnWorkoutComplete(activeWorkout, dateKey);
+          } catch {}
+          if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
           setActiveWorkout(null);
+          setActiveSessionId(null);
+          setActiveStartAt(null);
+          setRemainingSeconds(0);
+          setIsPaused(false);
           Alert.alert('Workout Completed!', 'Great job! Your workout has been saved.');
         }},
       ]
     );
+  };
+
+  const handlePauseResume = () => {
+    if (!activeWorkout) return;
+    if (!isPaused) {
+      // Pause
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setIsPaused(true);
+    } else {
+      // Resume from remainingSeconds
+      const total = (activeWorkout.duration ?? 0) * 60;
+      const newStart = Date.now() - (total - remainingSeconds) * 1000;
+      setActiveStartAt(newStart);
+      setIsPaused(false);
+    }
   };
 
   return (
@@ -258,10 +584,31 @@ export default function WorkoutsScreen({ navigation }: WorkoutsScreenProps) {
           <Text style={styles.activeWorkoutTitle}>Active Workout</Text>
           <View style={styles.activeWorkoutCard}>
             <Text style={styles.activeWorkoutName}>{activeWorkout.name}</Text>
-            <Text style={styles.activeWorkoutTime}>25:30 remaining</Text>
-            <TouchableOpacity style={styles.stopButton} onPress={stopWorkout}>
-              <Text style={styles.stopButtonText}>Stop Workout</Text>
-            </TouchableOpacity>
+            <Text style={styles.activeWorkoutTime}>{formatSeconds(remainingSeconds)} remaining</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity style={styles.stopButton} onPress={handlePauseResume}>
+                <Text style={styles.stopButtonText}>{isPaused ? 'Resume' : 'Pause'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.stopButton} onPress={stopWorkout}>
+                <Text style={styles.stopButtonText}>Stop</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Equipped Gear */}
+      {equipped.length > 0 && (
+        <View style={styles.statsContainer}>
+          <View style={styles.statItem}>
+            <Text style={styles.statValue}>{equipped.length}</Text>
+            <Text style={styles.statLabel}>Equipped Items</Text>
+          </View>
+          <View style={styles.statItem}>
+            <Text style={styles.statValue} numberOfLines={1}>
+              {equipped.slice(0, 2).join(', ')}{equipped.length > 2 ? '…' : ''}
+            </Text>
+            <Text style={styles.statLabel}>Gear</Text>
           </View>
         </View>
       )}
@@ -269,19 +616,19 @@ export default function WorkoutsScreen({ navigation }: WorkoutsScreenProps) {
       {/* Quick Stats */}
       <View style={styles.statsContainer}>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>12</Text>
-          <Text style={styles.statLabel}>Workouts</Text>
+          <Text style={styles.statValue}>{workoutsTodayCount}</Text>
+          <Text style={styles.statLabel}>Workouts Today</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>4.2</Text>
+          <Text style={styles.statValue}>{(totalMinutes / 60).toFixed(1)}</Text>
           <Text style={styles.statLabel}>Hours</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>1,250</Text>
+          <Text style={styles.statValue}>{totalCalories}</Text>
           <Text style={styles.statLabel}>Calories</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>5</Text>
+          <Text style={styles.statValue}>{streak}</Text>
           <Text style={styles.statLabel}>Streak</Text>
         </View>
       </View>
@@ -374,7 +721,7 @@ export default function WorkoutsScreen({ navigation }: WorkoutsScreenProps) {
               </Text>
             </View>
 
-            <TouchableOpacity style={styles.startWorkoutButton}>
+            <TouchableOpacity style={styles.startWorkoutButton} onPress={() => startWorkout(workout)}>
               <Text style={styles.startWorkoutButtonText}>Start Workout</Text>
             </TouchableOpacity>
           </TouchableOpacity>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,18 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  where,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 // @ts-nocheck
 
@@ -38,122 +50,217 @@ interface MealEntry {
 }
 
 export default function FoodScreen({ navigation }: FoodScreenProps) {
+  const { user } = useAuth();
   const [selectedMeal, setSelectedMeal] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack'>('breakfast');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddFood, setShowAddFood] = useState(false);
+  const [entries, setEntries] = useState<MealEntry[]>([]);
+  const [foods, setFoods] = useState<FoodItem[]>([]);
+  const [showCreateFood, setShowCreateFood] = useState(false);
+  const [newFoodName, setNewFoodName] = useState('');
+  const [newFoodCalories, setNewFoodCalories] = useState('');
+  const [newFoodProtein, setNewFoodProtein] = useState('');
+  const [newFoodCarbs, setNewFoodCarbs] = useState('');
+  const [newFoodFat, setNewFoodFat] = useState('');
+  const [newFoodCategory, setNewFoodCategory] = useState('');
+  const [newFoodServing, setNewFoodServing] = useState('100g');
 
   const meals = ['breakfast', 'lunch', 'dinner', 'snack'];
 
-  const foodDatabase: FoodItem[] = [
-    {
-      id: '1',
-      name: 'Chicken Breast',
-      calories: 165,
-      protein: 31,
-      carbs: 0,
-      fat: 3.6,
-      category: 'protein',
-      serving: '100g',
-    },
-    {
-      id: '2',
-      name: 'Brown Rice',
-      calories: 111,
-      protein: 2.6,
-      carbs: 23,
-      fat: 0.9,
-      category: 'carbs',
-      serving: '100g',
-    },
-    {
-      id: '3',
-      name: 'Avocado',
-      calories: 160,
-      protein: 2,
-      carbs: 9,
-      fat: 15,
-      category: 'fats',
-      serving: '100g',
-    },
-    {
-      id: '4',
-      name: 'Banana',
-      calories: 89,
-      protein: 1.1,
-      carbs: 23,
-      fat: 0.3,
-      category: 'fruits',
-      serving: '1 medium',
-    },
-    {
-      id: '5',
-      name: 'Greek Yogurt',
-      calories: 59,
-      protein: 10,
-      carbs: 3.6,
-      fat: 0.4,
-      category: 'dairy',
-      serving: '100g',
-    },
-  ];
+  // Load user's custom food database
+  useEffect(() => {
+    if (!user) {
+      setFoods([]);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'foods');
+    const unsub = onSnapshot(ref, (snapshot) => {
+      const list: FoodItem[] = [];
+      snapshot.forEach((docSnap) => {
+        const d: any = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          name: d.name,
+          calories: Number(d.calories ?? 0),
+          protein: Number(d.protein ?? 0),
+          carbs: Number(d.carbs ?? 0),
+          fat: Number(d.fat ?? 0),
+          category: d.category ?? 'custom',
+          serving: d.serving ?? '100g',
+        });
+      });
+      setFoods(list);
+    });
+    return unsub;
+  }, [user]);
 
-  const todaysEntries: MealEntry[] = [
-    {
-      id: '1',
-      food: foodDatabase[0],
-      quantity: 150,
-      mealType: 'breakfast',
-      timestamp: new Date(),
-    },
-    {
-      id: '2',
-      food: foodDatabase[4],
-      quantity: 200,
-      mealType: 'breakfast',
-      timestamp: new Date(),
-    },
-  ];
+  const todayKey = useMemo(() => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }, []);
 
-  const filteredFoods = foodDatabase.filter(food =>
+  useEffect(() => {
+    if (!user) {
+      setEntries([]);
+      return;
+    }
+    const foodEntriesRef = collection(db, 'users', user.uid, 'foodEntries');
+    const q = query(foodEntriesRef, where('dateKey', '==', todayKey));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const next: MealEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        next.push({
+          id: docSnap.id,
+          food: {
+            id: data.foodId ?? 'custom',
+            name: data.foodName,
+            calories: data.foodCalories,
+            protein: data.foodProtein ?? 0,
+            carbs: data.foodCarbs ?? 0,
+            fat: data.foodFat ?? 0,
+            category: data.foodCategory ?? 'custom',
+            serving: data.foodServing ?? '100g',
+          },
+          quantity: data.quantity,
+          mealType: data.mealType,
+          timestamp: data.createdAt?.toDate?.() ?? new Date(),
+        });
+      });
+      setEntries(next);
+    });
+    return unsubscribe;
+  }, [user, todayKey]);
+
+  const filteredFoods = foods.filter(food =>
     food.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const getMealEntries = (mealType: string) => {
-    return todaysEntries.filter(entry => entry.mealType === mealType);
+    return entries.filter(entry => entry.mealType === mealType);
   };
 
   const getTotalCalories = () => {
-    return todaysEntries.reduce((total, entry) => {
+    return entries.reduce((total, entry) => {
       return total + (entry.food.calories * entry.quantity / 100);
     }, 0);
   };
 
-  const addFoodToMeal = (food: FoodItem) => {
-    Alert.alert(
-      'Add Food',
-      `Add ${food.name} to ${selectedMeal}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Add', onPress: () => {
-          // Handle adding food to meal
-          Alert.alert('Success', `${food.name} added to ${selectedMeal}!`);
-          setShowAddFood(false);
-          setSearchQuery('');
-        }},
-      ]
-    );
+  const addFoodToMeal = async (food: FoodItem) => {
+    if (!user) {
+      Alert.alert('Not signed in', 'Please sign in to log your food.');
+      return;
+    }
+    try {
+      const quantity = 100; // default grams
+      await addDoc(collection(db, 'users', user.uid, 'foodEntries'), {
+        mealType: selectedMeal,
+        quantity,
+        dateKey: todayKey,
+        createdAt: serverTimestamp(),
+        // Denormalize food for historical consistency
+        foodId: food.id,
+        foodName: food.name,
+        foodCalories: food.calories,
+        foodProtein: food.protein,
+        foodCarbs: food.carbs,
+        foodFat: food.fat,
+        foodCategory: food.category,
+        foodServing: food.serving,
+      });
+      // Log recent activity
+      try {
+        const calories = Math.round((food.calories * quantity) / 100);
+        await addDoc(collection(db, 'users', user.uid, 'activity'), {
+          type: 'food_add',
+          title: 'Food logged',
+          description: `${food.name} • ${selectedMeal}`,
+          calories,
+          createdAt: serverTimestamp(),
+        });
+      } catch {}
+      setShowAddFood(false);
+      setSearchQuery('');
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to add food');
+    }
+  };
+
+  const handleCreateFood = async () => {
+    if (!user) return;
+    if (!newFoodName || !newFoodCalories || !newFoodCategory || !newFoodServing) {
+      Alert.alert('Missing fields', 'Please fill name, calories, category, and serving.');
+      return;
+    }
+    try {
+      const calories = Number(newFoodCalories);
+      const protein = Number(newFoodProtein || 0);
+      const carbs = Number(newFoodCarbs || 0);
+      const fat = Number(newFoodFat || 0);
+      const ref = collection(db, 'users', user.uid, 'foods');
+      const docRef = await addDoc(ref, {
+        name: newFoodName.trim(),
+        calories,
+        protein,
+        carbs,
+        fat,
+        category: newFoodCategory.trim().toLowerCase(),
+        serving: newFoodServing.trim(),
+        createdAt: serverTimestamp(),
+      });
+      // Optionally log activity
+      try {
+        await addDoc(collection(db, 'users', user.uid, 'activity'), {
+          type: 'food_create',
+          title: 'Food created',
+          description: newFoodName.trim(),
+          createdAt: serverTimestamp(),
+        });
+      } catch {}
+      // Reset form
+      setNewFoodName('');
+      setNewFoodCalories('');
+      setNewFoodProtein('');
+      setNewFoodCarbs('');
+      setNewFoodFat('');
+      setNewFoodCategory('');
+      setNewFoodServing('100g');
+      setShowCreateFood(false);
+      // Optional: immediately add this food to the selected meal
+      const created = foods.find(f => f.id === docRef.id);
+      // If not yet in snapshot, skip auto-add; user can search and add
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to create food');
+    }
   };
 
   const removeFoodEntry = (entryId: string) => {
+    if (!user) return;
+    const entry = entries.find(e => e.id === entryId);
     Alert.alert(
       'Remove Food',
       'Are you sure you want to remove this food entry?',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => {
-          // Handle removing food entry
-          Alert.alert('Success', 'Food entry removed!');
-        }},
+        { text: 'Remove', style: 'destructive', onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'users', user.uid, 'foodEntries', entryId));
+            // Log recent activity
+            try {
+              await addDoc(collection(db, 'users', user.uid, 'activity'), {
+                type: 'food_remove',
+                title: 'Food removed',
+                description: entry ? `${entry.food.name} • ${entry.mealType}` : 'Food entry removed',
+                createdAt: serverTimestamp(),
+              });
+            } catch {}
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to remove entry');
+          }
+        }}
       ]
     );
   };
@@ -260,30 +367,104 @@ export default function FoodScreen({ navigation }: FoodScreenProps) {
               </TouchableOpacity>
             </View>
 
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search foods..."
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
+            {!showCreateFood && (
+              <>
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Search foods..."
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                />
 
-            <ScrollView style={styles.foodList}>
-              {filteredFoods.map((food) => (
+                <ScrollView style={styles.foodList}>
+                  {filteredFoods.map((food) => (
+                    <TouchableOpacity
+                      key={food.id}
+                      style={styles.foodItem}
+                      onPress={() => addFoodToMeal(food)}
+                    >
+                      <View style={styles.foodItemInfo}>
+                        <Text style={styles.foodItemName}>{food.name}</Text>
+                        <Text style={styles.foodItemDetails}>
+                          {food.calories} cal • {food.protein}g protein • {food.serving}
+                        </Text>
+                      </View>
+                      <Text style={styles.addIcon}>+</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {filteredFoods.length === 0 && (
+                    <View style={{ padding: 16 }}>
+                      <Text style={{ color: '#7f8c8d', textAlign: 'center' }}>No foods found</Text>
+                    </View>
+                  )}
+                </ScrollView>
+
                 <TouchableOpacity
-                  key={food.id}
-                  style={styles.foodItem}
-                  onPress={() => addFoodToMeal(food)}
+                  style={[styles.addButton, { alignSelf: 'center', margin: 16, backgroundColor: '#2c3e50' }]}
+                  onPress={() => setShowCreateFood(true)}
                 >
-                  <View style={styles.foodItemInfo}>
-                    <Text style={styles.foodItemName}>{food.name}</Text>
-                    <Text style={styles.foodItemDetails}>
-                      {food.calories} cal • {food.protein}g protein • {food.serving}
-                    </Text>
-                  </View>
-                  <Text style={styles.addIcon}>+</Text>
+                  <Text style={styles.addButtonText}>+ Create Custom Food</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
+              </>
+            )}
+
+            {showCreateFood && (
+              <ScrollView style={{ paddingHorizontal: 20, paddingBottom: 20 }}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: '#2c3e50', marginBottom: 12 }}>New Food</Text>
+                <TextInput style={styles.input}
+                  placeholder="Name"
+                  value={newFoodName}
+                  onChangeText={setNewFoodName}
+                />
+                <TextInput style={styles.input}
+                  placeholder="Calories (per 100g or per serving)"
+                  value={newFoodCalories}
+                  onChangeText={setNewFoodCalories}
+                  keyboardType="numeric"
+                />
+                <TextInput style={styles.input}
+                  placeholder="Protein (g)"
+                  value={newFoodProtein}
+                  onChangeText={setNewFoodProtein}
+                  keyboardType="numeric"
+                />
+                <TextInput style={styles.input}
+                  placeholder="Carbs (g)"
+                  value={newFoodCarbs}
+                  onChangeText={setNewFoodCarbs}
+                  keyboardType="numeric"
+                />
+                <TextInput style={styles.input}
+                  placeholder="Fat (g)"
+                  value={newFoodFat}
+                  onChangeText={setNewFoodFat}
+                  keyboardType="numeric"
+                />
+                <TextInput style={styles.input}
+                  placeholder="Category (e.g., protein, carbs, fats, fruits, dairy)"
+                  value={newFoodCategory}
+                  onChangeText={setNewFoodCategory}
+                  autoCapitalize="none"
+                />
+                <TextInput style={styles.input}
+                  placeholder="Serving (e.g., 100g, 1 cup)"
+                  value={newFoodServing}
+                  onChangeText={setNewFoodServing}
+                />
+                <TouchableOpacity
+                  style={[styles.button, styles.primaryButton]}
+                  onPress={handleCreateFood}
+                >
+                  <Text style={styles.buttonText}>Save Food</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.button, { borderWidth: 1, borderColor: '#e1e8ed', backgroundColor: 'transparent' }]}
+                  onPress={() => setShowCreateFood(false)}
+                >
+                  <Text style={{ color: '#2c3e50', fontSize: 16, fontWeight: '600' }}>Cancel</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            )}
           </View>
         </View>
       )}
@@ -523,5 +704,31 @@ const styles = StyleSheet.create({
     fontSize: 24,
     color: '#27ae60',
     fontWeight: 'bold',
+  },
+  // Inputs and buttons for custom food form
+  input: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e1e8ed',
+    borderRadius: 12,
+    padding: 16,
+    fontSize: 16,
+    color: '#2c3e50',
+    marginBottom: 12,
+  },
+  button: {
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  primaryButton: {
+    backgroundColor: '#27ae60',
+  },
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,9 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 const { width } = Dimensions.get('window');
 
@@ -27,8 +30,19 @@ interface BattleChallenge {
 }
 
 export default function BattleScreen({ navigation }: BattleScreenProps) {
+  const { user } = useAuth();
   const [selectedDifficulty, setSelectedDifficulty] = useState('all');
   const [selectedType, setSelectedType] = useState('all');
+  const [level, setLevel] = useState<number>(1);
+  const [xp, setXp] = useState<number>(0);
+  const [wins, setWins] = useState<number>(0);
+  const [losses, setLosses] = useState<number>(0);
+  const LEVEL_TABLE = useMemo(() => [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500], []);
+  const nextThreshold = LEVEL_TABLE[Math.min(level, LEVEL_TABLE.length - 1)] ?? (LEVEL_TABLE[LEVEL_TABLE.length - 1] + (level - (LEVEL_TABLE.length - 1)) * 1000);
+  const prevThreshold = LEVEL_TABLE[Math.min(level - 1, LEVEL_TABLE.length - 1)] ?? 0;
+  const xpInLevel = Math.max(0, xp - prevThreshold);
+  const xpToLevel = Math.max(1, nextThreshold - prevThreshold);
+  const xpPct = Math.min(100, Math.max(0, Math.round((xpInLevel / xpToLevel) * 100)));
 
   const difficulties = ['all', 'easy', 'medium', 'hard', 'extreme'];
   const types = ['all', 'solo', 'multiplayer', 'boss'];
@@ -102,6 +116,25 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
     return matchesDifficulty && matchesType;
   });
 
+  useEffect(() => {
+    if (!user) {
+      setLevel(1);
+      setXp(0);
+      setWins(0);
+      setLosses(0);
+      return;
+    }
+    const userRef = doc(db, 'users', user.uid);
+    const unsubscribe = onSnapshot(userRef, (snap) => {
+      const data: any = snap.data() || {};
+      setLevel(Number(data.level ?? 1));
+      setXp(Number(data.xp ?? 0));
+      setWins(Number(data.wins ?? 0));
+      setLosses(Number(data.losses ?? 0));
+    });
+    return unsubscribe;
+  }, [user]);
+
   const startChallenge = (challenge: BattleChallenge) => {
     Alert.alert(
       'Start Challenge',
@@ -126,20 +159,28 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
       {/* Player Stats */}
       <View style={styles.statsContainer}>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>12</Text>
+          <Text style={styles.statValue}>{level}</Text>
           <Text style={styles.statLabel}>Level</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>2,450</Text>
+          <Text style={styles.statValue}>{xp}</Text>
           <Text style={styles.statLabel}>XP</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>8</Text>
+          <Text style={styles.statValue}>{wins}</Text>
           <Text style={styles.statLabel}>Wins</Text>
         </View>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>3</Text>
+          <Text style={styles.statValue}>{losses}</Text>
           <Text style={styles.statLabel}>Losses</Text>
+        </View>
+      </View>
+
+      {/* XP Progress */}
+      <View style={{ paddingHorizontal: 20, marginTop: -10 }}>
+        <Text style={{ color: '#2c3e50', marginBottom: 6 }}>Progress to next level ({xpInLevel}/{xpToLevel})</Text>
+        <View style={{ backgroundColor: '#ecf0f1', height: 10, borderRadius: 6 }}>
+          <View style={{ width: `${xpPct}%`, height: 10, backgroundColor: '#e74c3c', borderRadius: 6 }} />
         </View>
       </View>
 

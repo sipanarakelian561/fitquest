@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   Dimensions,
 } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
+import { collection, doc, onSnapshot, query, where, orderBy, limit } from 'firebase/firestore';
+import { db } from '../config/firebase';
 
 // @ts-nocheck
 
@@ -19,6 +21,11 @@ interface HomeScreenProps {
 
 export default function HomeScreen({ navigation }: HomeScreenProps) {
   const { user } = useAuth();
+  const [firstName, setFirstName] = useState<string | null>(null);
+  const [todayCalories, setTodayCalories] = useState<number>(0);
+  const [foodCaloriesToday, setFoodCaloriesToday] = useState<number>(0);
+  const [workoutCaloriesToday, setWorkoutCaloriesToday] = useState<number>(0);
+  const [activities, setActivities] = useState<any[]>([]);
 
   const quickActions = [
     { title: 'Start Workout', icon: '💪', screen: 'Workouts', color: '#e74c3c' },
@@ -28,17 +35,106 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
   ];
 
   const stats = [
-    { label: 'Steps Today', value: '8,432', icon: '👟' },
-    { label: 'Calories Burned', value: '1,250', icon: '🔥' },
-    { label: 'Workouts', value: '3', icon: '💪' },
-    { label: 'Level', value: '12', icon: '⭐' },
+    { label: 'Net Calories', value: String(todayCalories), icon: '⚖️' },
+    { label: 'Intake', value: String(foodCaloriesToday), icon: '🍽️' },
+    { label: 'Burned', value: String(workoutCaloriesToday), icon: '💥' },
   ];
+
+  useEffect(() => {
+    if (!user) {
+      setFirstName(null);
+      setTodayCalories(0);
+      setFoodCaloriesToday(0);
+      setWorkoutCaloriesToday(0);
+      return;
+    }
+    const userRef = doc(db, 'users', user.uid);
+    const unsubUser = onSnapshot(userRef, (snap) => {
+      const data: any = snap.data() || {};
+      setFirstName(data.firstName ?? null);
+    });
+
+    return () => {
+      unsubUser();
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const todayKey = `${yyyy}-${mm}-${dd}`;
+
+    const ref = collection(db, 'users', user.uid, 'foodEntries');
+    const q = query(ref, where('dateKey', '==', todayKey));
+    const unsub = onSnapshot(q, (snapshot) => {
+      let total = 0;
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        const qty = Number(data.quantity ?? 0);
+        const calPer100 = Number(data.foodCalories ?? 0);
+        total += (calPer100 * qty) / 100;
+      });
+      setFoodCaloriesToday(Math.round(total));
+    });
+    return unsub;
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const ref = collection(db, 'users', user.uid, 'workoutSessions');
+    const q = query(ref, where('completed', '==', true));
+    const unsub = onSnapshot(q, (snapshot) => {
+      let total = 0;
+      const today = new Date();
+      const y = today.getFullYear();
+      const m = today.getMonth();
+      const d = today.getDate();
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        const endedAt = data.endedAt?.toDate?.() ?? null;
+        const startedAt = data.startedAt?.toDate?.() ?? null;
+        const when = endedAt || startedAt;
+        if (!when) return;
+        if (when.getFullYear() === y && when.getMonth() === m && when.getDate() === d) {
+          total += Number(data.calories ?? data.plannedCalories ?? 0);
+        }
+      });
+      setWorkoutCaloriesToday(Math.round(total));
+    });
+    return unsub;
+  }, [user]);
+
+  useEffect(() => {
+    setTodayCalories(foodCaloriesToday - workoutCaloriesToday);
+  }, [foodCaloriesToday, workoutCaloriesToday]);
+
+  useEffect(() => {
+    if (!user) {
+      setActivities([]);
+      return;
+    }
+    const ref = collection(db, 'users', user.uid, 'activity');
+    const q = query(ref, orderBy('createdAt', 'desc'), limit(10));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const list: any[] = [];
+      snapshot.forEach((docSnap) => {
+        const data: any = docSnap.data();
+        list.push({ id: docSnap.id, ...data });
+      });
+      setActivities(list);
+    });
+    return unsub;
+  }, [user]);
+
 
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.greeting}>Welcome back!</Text>
-        <Text style={styles.userName}>{user?.displayName || 'Fitness Warrior'}</Text>
+        <Text style={styles.userName}>{firstName || user?.displayName || 'Fitness Warrior'}</Text>
       </View>
 
       {/* Stats Grid */}
@@ -76,18 +172,24 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
       {/* Recent Activity */}
       <View style={styles.activityContainer}>
         <Text style={styles.sectionTitle}>Recent Activity</Text>
-        <View style={styles.activityCard}>
-          <Text style={styles.activityText}>🏃‍♂️ Completed Morning Run</Text>
-          <Text style={styles.activityTime}>2 hours ago</Text>
-        </View>
-        <View style={styles.activityCard}>
-          <Text style={styles.activityText}>🥗 Logged Healthy Lunch</Text>
-          <Text style={styles.activityTime}>4 hours ago</Text>
-        </View>
-        <View style={styles.activityCard}>
-          <Text style={styles.activityText}>🎯 Mission Completed: Daily Steps</Text>
-          <Text style={styles.activityTime}>6 hours ago</Text>
-        </View>
+        {activities.map((a) => {
+          const icon = a.type === 'workout_complete' ? '🏃‍♂️' : a.type === 'food_add' ? '🥗' : a.type === 'food_remove' ? '🗑️' : a.type === 'mission_claim' ? '🎯' : '📌';
+          const ts = a.createdAt?.toDate?.() ? a.createdAt.toDate() : null;
+          const time = ts ? ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+          return (
+            // @ts-ignore key prop
+            <View key={a.id} style={styles.activityCard}>
+              <Text style={styles.activityText}>{icon} {a.title}</Text>
+              <Text style={styles.activityTime}>{time}</Text>
+            </View>
+          );
+        })}
+        {activities.length === 0 && (
+          <View style={styles.activityCard}>
+            <Text style={styles.activityText}>No recent activity yet</Text>
+            <Text style={styles.activityTime}> </Text>
+          </View>
+        )}
       </View>
     </ScrollView>
   );
