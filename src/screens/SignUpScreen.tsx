@@ -43,7 +43,6 @@ export default function SignUpScreen({ navigation }: SignUpScreenProps) {
     setLoading(true);
     try {
       await signUp(email, password);
-      // Navigate to profile creation after successful signup
       navigation.navigate('ProfileCreation');
     } catch (error: any) {
       Alert.alert('Sign Up Failed', error.message);
@@ -56,7 +55,6 @@ export default function SignUpScreen({ navigation }: SignUpScreenProps) {
     setLoading(true);
     try {
       await signInWithGoogle();
-      // Navigate to profile creation after successful Google sign-up
       navigation.navigate('ProfileCreation');
     } catch (error: any) {
       Alert.alert('Google Sign-Up Failed', error.message);
@@ -152,104 +150,43 @@ export default function SignUpScreen({ navigation }: SignUpScreenProps) {
   );
 }
 
+const palette = {
+  background: '#0a1543',
+  surface: '#132a73',
+  border: '#19327f',
+  primary: '#1b45d7',
+  highlight: '#021fa0',
+  textPrimary: '#ffffff',
+  textSecondary: '#b0c4ff',
+};
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f9fa',
-  },
-  scrollContainer: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    padding: 20,
-  },
-  header: {
-    alignItems: 'center',
-    marginBottom: 40,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#7f8c8d',
-    textAlign: 'center',
-  },
-  form: {
-    width: '100%',
-  },
-  inputContainer: {
-    marginBottom: 20,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#2c3e50',
-    marginBottom: 8,
-  },
+  container: { flex: 1, backgroundColor: palette.background },
+  scrollContainer: { flexGrow: 1, justifyContent: 'center', padding: 20 },
+  header: { alignItems: 'center', marginBottom: 40 },
+  title: { fontSize: 32, fontWeight: 'bold', color: palette.textPrimary, marginBottom: 8 },
+  subtitle: { fontSize: 16, color: palette.textSecondary, textAlign: 'center' },
+  form: { width: '100%' },
+  inputContainer: { marginBottom: 20 },
+  label: { fontSize: 16, fontWeight: '600', color: palette.textPrimary, marginBottom: 8 },
   input: {
-    backgroundColor: '#ffffff',
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: '#e1e8ed',
+    borderColor: palette.border,
     borderRadius: 12,
     padding: 16,
     fontSize: 16,
-    color: '#2c3e50',
+    color: palette.textPrimary,
   },
-  button: {
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#3498db',
-  },
-  googleButton: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e1e8ed',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  googleButtonText: {
-    color: '#2c3e50',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 20,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#e1e8ed',
-  },
-  dividerText: {
-    marginHorizontal: 16,
-    color: '#7f8c8d',
-    fontSize: 14,
-  },
-  footer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  footerText: {
-    color: '#7f8c8d',
-    fontSize: 16,
-  },
-  linkText: {
-    color: '#3498db',
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  button: { borderRadius: 12, padding: 16, alignItems: 'center', marginBottom: 16 },
+  primaryButton: { backgroundColor: palette.primary },
+  googleButton: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border },
+  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  googleButtonText: { color: palette.textPrimary, fontSize: 16, fontWeight: '600' },
+  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: palette.border },
+  dividerText: { marginHorizontal: 16, color: palette.textSecondary, fontSize: 14 },
+  footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 20 },
+  footerText: { color: palette.textSecondary, fontSize: 16 },
+  linkText: { color: palette.primary, fontSize: 16, fontWeight: '600' },
 });

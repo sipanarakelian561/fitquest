@@ -10,10 +10,9 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  Modal,
 } from 'react-native';
-import {launchCamera, launchImageLibrary, CameraOptions, ImageLibraryOptions} from 'react-native-image-picker';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { launchCamera, launchImageLibrary, CameraOptions, ImageLibraryOptions } from 'react-native-image-picker';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import SettingsModal from '../components/SettingsModal';
@@ -33,11 +32,13 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const [loading, setLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
 
-  // Settings modal state
+  const [tdee, setTdee] = useState<number | null>(null);
+  const [tdeeGoal, setTdeeGoal] = useState<number | null>(null);
+
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [volume, setVolume] = useState(50);
 
-  const { user, refreshProfileStatus, logout } = useAuth();
+  const { user, logout } = useAuth();
 
   const fitnessGoals = [
     'Weight Loss',
@@ -64,6 +65,10 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
         setWeight(userData.weight?.toString() || '');
         setFitnessGoal(userData.fitnessGoal || '');
         setProfileImage(userData.profileImage || null);
+
+        // 🔹 New calorie stats
+        setTdee(userData.tdee || null);
+        setTdeeGoal(userData.tdeeGoal || null);
       }
     } catch (error) {
       console.error('Error loading profile:', error);
@@ -115,11 +120,10 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
         profileImage,
         updatedAt: new Date(),
       };
-
       await setDoc(doc(db, 'users', user.uid), userProfile, { merge: true });
-
       Alert.alert('Success!', 'Your profile has been updated successfully!');
       setIsEditing(false);
+      loadUserProfile();
     } catch (error: any) {
       Alert.alert('Error', 'Failed to update profile: ' + error.message);
     } finally {
@@ -127,27 +131,39 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     }
   };
 
-const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Logout', style: 'destructive', onPress: async () => {
+  const handleLogout = () => {
+    Alert.alert('Logout', 'Are you sure you want to logout?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Logout',
+        style: 'destructive',
+        onPress: async () => {
           try {
             await logout();
           } catch (e: any) {
             Alert.alert('Error', e?.message ?? 'Failed to logout');
           }
-        }},
-      ]
-    );
+        },
+      },
+    ]);
+  };
+
+  // 🔹 helper: generate a calorie message
+  const getCalorieMessage = () => {
+    if (!tdeeGoal) return 'Calories not available';
+    if (fitnessGoal === 'Weight Loss') return `${tdeeGoal} kcal/day (cutting)`;
+    if (fitnessGoal === 'Muscle Gain') return `${tdeeGoal} kcal/day (bulking)`;
+    if (fitnessGoal === 'General Fitness') return `${tdeeGoal} kcal/day (maintenance)`;
+    return `${tdeeGoal} kcal/day`;
   };
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={() => navigation.navigate('MainTabs', { screen: 'Home' })}>
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
           <Text style={styles.title}>Profile</Text>
           <TouchableOpacity style={styles.editButton} onPress={() => setIsEditing(!isEditing)}>
             <Text style={styles.editButtonText}>{isEditing ? 'Cancel' : 'Edit'}</Text>
@@ -174,20 +190,31 @@ const handleLogout = () => {
               </View>
             )}
           </TouchableOpacity>
+
+          {/* 🔹 Calorie Stats Display */}
+          {tdeeGoal && (
+            <View style={styles.calorieCard}>
+              <Text style={styles.calorieHeader}>Calorie Statistics</Text>
+              <Text style={styles.calorieText}>
+                {getCalorieMessage()}
+              </Text>
+              {tdee && (
+                <Text style={styles.subText}>Base TDEE: {tdee} kcal/day</Text>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Profile Form */}
         <View style={styles.form}>
-          {/* Name row */}
+          {/* Name Row */}
           <View style={styles.row}>
             <View style={[styles.inputContainer, styles.halfWidth]}>
               <Text style={styles.label}>First Name</Text>
               <TextInput
                 style={[styles.input, !isEditing && styles.inputDisabled]}
-                placeholder="First name"
                 value={firstName}
                 onChangeText={setFirstName}
-                autoCapitalize="words"
                 editable={isEditing}
               />
             </View>
@@ -195,22 +222,19 @@ const handleLogout = () => {
               <Text style={styles.label}>Last Name</Text>
               <TextInput
                 style={[styles.input, !isEditing && styles.inputDisabled]}
-                placeholder="Last name"
                 value={lastName}
                 onChangeText={setLastName}
-                autoCapitalize="words"
                 editable={isEditing}
               />
             </View>
           </View>
 
-          {/* Age / Height row */}
+          {/* Age / Height Row */}
           <View style={styles.row}>
             <View style={[styles.inputContainer, styles.halfWidth]}>
               <Text style={styles.label}>Age</Text>
               <TextInput
                 style={[styles.input, !isEditing && styles.inputDisabled]}
-                placeholder="Age"
                 value={age}
                 onChangeText={setAge}
                 keyboardType="numeric"
@@ -221,7 +245,6 @@ const handleLogout = () => {
               <Text style={styles.label}>Height (cm)</Text>
               <TextInput
                 style={[styles.input, !isEditing && styles.inputDisabled]}
-                placeholder="Height"
                 value={height}
                 onChangeText={setHeight}
                 keyboardType="numeric"
@@ -235,7 +258,6 @@ const handleLogout = () => {
             <Text style={styles.label}>Weight (kg)</Text>
             <TextInput
               style={[styles.input, !isEditing && styles.inputDisabled]}
-              placeholder="Weight"
               value={weight}
               onChangeText={setWeight}
               keyboardType="numeric"
@@ -243,7 +265,7 @@ const handleLogout = () => {
             />
           </View>
 
-          {/* Fitness Goals */}
+          {/* Fitness Goal */}
           <View style={styles.inputContainer}>
             <Text style={styles.label}>Fitness Goal</Text>
             <View style={styles.goalContainer}>
@@ -272,24 +294,16 @@ const handleLogout = () => {
           </View>
 
           {isEditing && (
-            <TouchableOpacity
-              style={[styles.button, styles.primaryButton]}
-              onPress={handleSaveProfile}
-              disabled={loading}
-            >
+            <TouchableOpacity style={[styles.button, styles.primaryButton]} onPress={handleSaveProfile} disabled={loading}>
               <Text style={styles.buttonText}>{loading ? 'Saving...' : 'Save Changes'}</Text>
             </TouchableOpacity>
           )}
 
-          {/* Settings Button */}
-          <TouchableOpacity
-            style={[styles.button, styles.settingsButton]}
-            onPress={() => setSettingsVisible(true)}
-          >
+          {/* Settings / Logout */}
+          <TouchableOpacity style={[styles.button, styles.settingsButton]} onPress={() => setSettingsVisible(true)}>
             <Text style={styles.buttonText}>Settings</Text>
           </TouchableOpacity>
 
-          {/* Logout */}
           <TouchableOpacity style={[styles.button, styles.logoutButton]} onPress={handleLogout}>
             <Text style={styles.logoutButtonText}>Logout</Text>
           </TouchableOpacity>
@@ -307,37 +321,117 @@ const handleLogout = () => {
   );
 }
 
+const palette = {
+    background: '#0a1543',   // main deep blue background
+    surface: '#132a73',      // secondary section background
+    border: '#19327f',       // border/divider
+    primary: '#1b45d7',      // primary accent
+    highlight: '#021fa0',    // interactive accent
+    textPrimary: '#ffffff',  // readable white
+    textSecondary: '#b0c4ff',// muted blue-gray
+  };
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8f9fa' },
+  container: { flex: 1, backgroundColor: palette.background },
   scrollContainer: { flexGrow: 1, padding: 20, paddingTop: 40 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 30 },
-  title: { fontSize: 28, fontWeight: 'bold', color: '#2c3e50' },
-  editButton: { backgroundColor: '#3498db', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 8 },
-  editButtonText: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
+
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 30,
+  },
+  title: { fontSize: 28, fontWeight: 'bold', color: palette.textPrimary },
+  editButton: {
+    backgroundColor: palette.primary,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  editButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  backButton: { marginRight: 10, padding: 6 },
+  backArrow: { fontSize: 24, color: palette.textPrimary, fontWeight: 'bold' },
+
   profileImageContainer: { alignItems: 'center', marginBottom: 30 },
   profileImageWrapper: { position: 'relative' },
-  profileImage: { width: 120, height: 120, borderRadius: 60 },
-  placeholderImage: { width: 120, height: 120, borderRadius: 60, backgroundColor: '#bdc3c7', justifyContent: 'center', alignItems: 'center' },
-  placeholderText: { fontSize: 48, fontWeight: 'bold', color: '#ffffff' },
-  cameraIcon: { position: 'absolute', bottom: 0, right: 0, backgroundColor: '#3498db', borderRadius: 20, width: 40, height: 40, justifyContent: 'center', alignItems: 'center' },
+  profileImage: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 2,
+    borderColor: palette.primary,
+  },
+  placeholderImage: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: palette.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  placeholderText: { fontSize: 48, fontWeight: 'bold', color: palette.textPrimary },
+  cameraIcon: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    backgroundColor: palette.highlight,
+    borderRadius: 20,
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   cameraIconText: { fontSize: 20 },
+
+  calorieCard: {
+    marginTop: 16,
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    padding: 12,
+    width: '80%',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  calorieHeader: { fontSize: 16, fontWeight: '700', color: palette.primary, marginBottom: 4 },
+  calorieText: { fontSize: 15, color: palette.textPrimary, fontWeight: '500' },
+  subText: { fontSize: 13, color: palette.textSecondary, marginTop: 4 },
+
   form: { width: '100%' },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   inputContainer: { marginBottom: 20 },
   halfWidth: { width: '48%' },
-  label: { fontSize: 16, fontWeight: '600', color: '#2c3e50', marginBottom: 8 },
-  input: { backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e1e8ed', borderRadius: 12, padding: 16, fontSize: 16, color: '#2c3e50' },
-  inputDisabled: { backgroundColor: '#ecf0f1', color: '#7f8c8d' },
+  label: { fontSize: 16, fontWeight: '600', color: palette.textPrimary, marginBottom: 8 },
+  input: {
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 12,
+    padding: 16,
+    fontSize: 16,
+    color: palette.textPrimary,
+  },
+  inputDisabled: { backgroundColor: '#1d2b5f', color: palette.textSecondary },
+
   goalContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  goalButton: { backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e1e8ed', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, marginBottom: 8 },
-  goalButtonSelected: { backgroundColor: '#3498db', borderColor: '#3498db' },
-  goalButtonDisabled: { backgroundColor: '#ecf0f1', borderColor: '#bdc3c7' },
-  goalButtonText: { color: '#2c3e50', fontSize: 14, fontWeight: '500' },
-  goalButtonTextSelected: { color: '#ffffff' },
+  goalButton: {
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  goalButtonSelected: { backgroundColor: palette.primary, borderColor: palette.primary },
+  goalButtonDisabled: { backgroundColor: '#1a2f66', borderColor: '#274a9a' },
+  goalButtonText: { color: palette.textPrimary, fontSize: 14, fontWeight: '500' },
+  goalButtonTextSelected: { color: '#fff' },
+
   button: { borderRadius: 12, padding: 16, alignItems: 'center', marginBottom: 16 },
-  primaryButton: { backgroundColor: '#3498db' },
-  settingsButton: { backgroundColor: '#2ecc71' },
+  primaryButton: { backgroundColor: palette.primary },
+  settingsButton: { backgroundColor: palette.highlight },
   logoutButton: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#e74c3c' },
-  buttonText: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
+  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   logoutButtonText: { color: '#e74c3c', fontSize: 16, fontWeight: '600' },
 });

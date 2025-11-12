@@ -28,7 +28,6 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
-
     setLoading(true);
     try {
       await signIn(email, password);
@@ -51,10 +50,9 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
   };
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.header}>
           <Text style={styles.title}>Welcome to FitQuest</Text>
@@ -67,6 +65,7 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
             <TextInput
               style={styles.input}
               placeholder="Enter your email"
+              placeholderTextColor="#b0c4ff"
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -80,6 +79,7 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
             <TextInput
               style={styles.input}
               placeholder="Enter your password"
+              placeholderTextColor="#b0c4ff"
               value={password}
               onChangeText={setPassword}
               secureTextEntry
@@ -90,8 +90,7 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
           <TouchableOpacity
             style={[styles.button, styles.primaryButton]}
             onPress={handleLogin}
-            disabled={loading}
-          >
+            disabled={loading}>
             <Text style={styles.buttonText}>
               {loading ? 'Signing In...' : 'Sign In'}
             </Text>
@@ -106,8 +105,7 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
           <TouchableOpacity
             style={[styles.button, styles.googleButton]}
             onPress={handleGoogleSignIn}
-            disabled={loading}
-          >
+            disabled={loading}>
             <Text style={styles.googleButtonText}>
               {loading ? 'Signing In...' : 'Continue with Google'}
             </Text>
@@ -126,103 +124,41 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f9fa',
-  },
-  scrollContainer: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    padding: 20,
-  },
-  header: {
-    alignItems: 'center',
-    marginBottom: 40,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#7f8c8d',
-    textAlign: 'center',
-  },
-  form: {
-    width: '100%',
-  },
-  inputContainer: {
-    marginBottom: 20,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#2c3e50',
-    marginBottom: 8,
-  },
+  container: { flex: 1, backgroundColor: '#0a1543' },
+  scrollContainer: { flexGrow: 1, justifyContent: 'center', padding: 20 },
+  header: { alignItems: 'center', marginBottom: 40 },
+  title: { fontSize: 32, fontWeight: 'bold', color: '#ffffff', marginBottom: 8 },
+  subtitle: { fontSize: 16, color: '#b0c4ff', textAlign: 'center' },
+  form: { width: '100%' },
+  inputContainer: { marginBottom: 20 },
+  label: { fontSize: 16, fontWeight: '600', color: '#b0c4ff', marginBottom: 8 },
   input: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderWidth: 1,
-    borderColor: '#e1e8ed',
+    borderColor: '#19327f',
     borderRadius: 12,
     padding: 16,
     fontSize: 16,
-    color: '#2c3e50',
-  },
-  button: {
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  primaryButton: {
-    backgroundColor: '#3498db',
-  },
-  googleButton: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e1e8ed',
-  },
-  buttonText: {
     color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
   },
-  googleButtonText: {
-    color: '#2c3e50',
-    fontSize: 16,
-    fontWeight: '600',
+  button: { borderRadius: 12, padding: 16, alignItems: 'center', marginBottom: 16 },
+  primaryButton: { backgroundColor: '#1b45d7' },
+  googleButton: {
+    backgroundColor: '#132a73',
+    borderWidth: 1,
+    borderColor: '#19327f',
   },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 20,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#e1e8ed',
-  },
-  dividerText: {
-    marginHorizontal: 16,
-    color: '#7f8c8d',
-    fontSize: 14,
-  },
+  buttonText: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
+  googleButtonText: { color: '#b0c4ff', fontSize: 16, fontWeight: '600' },
+  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: '#19327f' },
+  dividerText: { marginHorizontal: 16, color: '#b0c4ff', fontSize: 14 },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 20,
   },
-  footerText: {
-    color: '#7f8c8d',
-    fontSize: 16,
-  },
-  linkText: {
-    color: '#3498db',
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  footerText: { color: '#b0c4ff', fontSize: 16 },
+  linkText: { color: '#1b45d7', fontSize: 16, fontWeight: '600' },
 });

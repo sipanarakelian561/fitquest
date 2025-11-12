@@ -37,9 +37,18 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
   const [xp, setXp] = useState<number>(0);
   const [wins, setWins] = useState<number>(0);
   const [losses, setLosses] = useState<number>(0);
-  const LEVEL_TABLE = useMemo(() => [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500], []);
-  const nextThreshold = LEVEL_TABLE[Math.min(level, LEVEL_TABLE.length - 1)] ?? (LEVEL_TABLE[LEVEL_TABLE.length - 1] + (level - (LEVEL_TABLE.length - 1)) * 1000);
-  const prevThreshold = LEVEL_TABLE[Math.min(level - 1, LEVEL_TABLE.length - 1)] ?? 0;
+
+  const LEVEL_TABLE = useMemo(
+    () => [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500],
+    []
+  );
+
+  const nextThreshold =
+    LEVEL_TABLE[Math.min(level, LEVEL_TABLE.length - 1)] ??
+    LEVEL_TABLE[LEVEL_TABLE.length - 1] +
+      (level - (LEVEL_TABLE.length - 1)) * 1000;
+  const prevThreshold =
+    LEVEL_TABLE[Math.min(level - 1, LEVEL_TABLE.length - 1)] ?? 0;
   const xpInLevel = Math.max(0, xp - prevThreshold);
   const xpToLevel = Math.max(1, nextThreshold - prevThreshold);
   const xpPct = Math.min(100, Math.max(0, Math.round((xpInLevel / xpToLevel) * 100)));
@@ -102,17 +111,24 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
 
   const getDifficultyColor = (difficulty: string) => {
     switch (difficulty) {
-      case 'easy': return '#27ae60';
-      case 'medium': return '#f39c12';
-      case 'hard': return '#e74c3c';
-      case 'extreme': return '#8e44ad';
-      default: return '#95a5a6';
+      case 'easy':
+        return '#1b45d7';
+      case 'medium':
+        return '#021fa0';
+      case 'hard':
+        return '#132a73';
+      case 'extreme':
+        return '#19327f';
+      default:
+        return '#b0c4ff';
     }
   };
 
-  const filteredChallenges = challenges.filter(challenge => {
-    const matchesDifficulty = selectedDifficulty === 'all' || challenge.difficulty === selectedDifficulty;
-    const matchesType = selectedType === 'all' || challenge.type === selectedType;
+  const filteredChallenges = challenges.filter((challenge) => {
+    const matchesDifficulty =
+      selectedDifficulty === 'all' || challenge.difficulty === selectedDifficulty;
+    const matchesType =
+      selectedType === 'all' || challenge.type === selectedType;
     return matchesDifficulty && matchesType;
   });
 
@@ -141,10 +157,10 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
       `Are you ready to start "${challenge.title}"?\n\nDuration: ${challenge.duration}\nReward: ${challenge.reward}`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Start Battle!', onPress: () => {
-          // Navigate to workout screen or start challenge
-          navigation.navigate('Workouts', { challenge });
-        }},
+        {
+          text: 'Start Battle!',
+          onPress: () => navigation.navigate('Workouts', { challenge }),
+        },
       ]
     );
   };
@@ -178,9 +194,18 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
 
       {/* XP Progress */}
       <View style={{ paddingHorizontal: 20, marginTop: -10 }}>
-        <Text style={{ color: '#2c3e50', marginBottom: 6 }}>Progress to next level ({xpInLevel}/{xpToLevel})</Text>
-        <View style={{ backgroundColor: '#ecf0f1', height: 10, borderRadius: 6 }}>
-          <View style={{ width: `${xpPct}%`, height: 10, backgroundColor: '#e74c3c', borderRadius: 6 }} />
+        <Text style={{ color: '#b0c4ff', marginBottom: 6 }}>
+          Progress to next level ({xpInLevel}/{xpToLevel})
+        </Text>
+        <View style={{ backgroundColor: '#19327f', height: 10, borderRadius: 6 }}>
+          <View
+            style={{
+              width: `${xpPct}%`,
+              height: 10,
+              backgroundColor: '#1b45d7',
+              borderRadius: 6,
+            }}
+          />
         </View>
       </View>
 
@@ -242,8 +267,15 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
           >
             <View style={styles.challengeHeader}>
               <Text style={styles.challengeTitle}>{challenge.title}</Text>
-              <View style={[styles.difficultyBadge, { backgroundColor: getDifficultyColor(challenge.difficulty) }]}>
-                <Text style={styles.difficultyText}>{challenge.difficulty.toUpperCase()}</Text>
+              <View
+                style={[
+                  styles.difficultyBadge,
+                  { backgroundColor: getDifficultyColor(challenge.difficulty) },
+                ]}
+              >
+                <Text style={styles.difficultyText}>
+                  {challenge.difficulty.toUpperCase()}
+                </Text>
               </View>
             </View>
 
@@ -279,100 +311,46 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f9fa',
-  },
-  header: {
-    padding: 20,
-    paddingTop: 40,
-    backgroundColor: '#e74c3c',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#ffffff',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#fadbd8',
-  },
+  container: { flex: 1, backgroundColor: '#0a1543' },
+  header: { padding: 20, paddingTop: 40, backgroundColor: '#132a73' },
+  title: { fontSize: 28, fontWeight: 'bold', color: '#ffffff', marginBottom: 4 },
+  subtitle: { fontSize: 16, color: '#b0c4ff' },
   statsContainer: {
     flexDirection: 'row',
     padding: 20,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     marginHorizontal: 20,
     marginTop: -10,
     borderRadius: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#19327f',
   },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    marginBottom: 4,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#7f8c8d',
-  },
-  filtersContainer: {
-    padding: 20,
-    paddingTop: 10,
-  },
-  filterRow: {
-    marginBottom: 10,
-  },
+  statItem: { flex: 1, alignItems: 'center' },
+  statValue: { fontSize: 20, fontWeight: 'bold', color: '#ffffff', marginBottom: 4 },
+  statLabel: { fontSize: 12, color: '#b0c4ff' },
+  filtersContainer: { padding: 20, paddingTop: 10 },
+  filterRow: { marginBottom: 10 },
   filterButton: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 8,
     marginRight: 12,
     borderWidth: 1,
-    borderColor: '#e1e8ed',
+    borderColor: '#19327f',
   },
-  filterButtonSelected: {
-    backgroundColor: '#e74c3c',
-    borderColor: '#e74c3c',
-  },
-  filterButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#2c3e50',
-  },
-  filterButtonTextSelected: {
-    color: '#ffffff',
-  },
-  challengesContainer: {
-    padding: 20,
-    paddingTop: 0,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    marginBottom: 16,
-  },
+  filterButtonSelected: { backgroundColor: '#1b45d7', borderColor: '#1b45d7' },
+  filterButtonText: { fontSize: 14, fontWeight: '500', color: '#b0c4ff' },
+  filterButtonTextSelected: { color: '#ffffff' },
+  challengesContainer: { padding: 20, paddingTop: 0 },
+  sectionTitle: { fontSize: 20, fontWeight: 'bold', color: '#ffffff', marginBottom: 16 },
   challengeCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#19327f',
   },
   challengeHeader: {
     flexDirection: 'row',
@@ -380,64 +358,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  challengeTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    flex: 1,
-  },
-  difficultyBadge: {
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  difficultyText: {
-    fontSize: 10,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  challengeDescription: {
-    fontSize: 14,
-    color: '#7f8c8d',
-    marginBottom: 12,
-  },
-  challengeInfo: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 12,
-  },
-  infoItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  infoIcon: {
-    fontSize: 16,
-    marginRight: 4,
-  },
-  infoText: {
-    fontSize: 12,
-    color: '#7f8c8d',
-  },
+  challengeTitle: { fontSize: 18, fontWeight: 'bold', color: '#ffffff', flex: 1 },
+  difficultyBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
+  difficultyText: { fontSize: 10, fontWeight: 'bold', color: '#ffffff' },
+  challengeDescription: { fontSize: 14, color: '#b0c4ff', marginBottom: 12 },
+  challengeInfo: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 12 },
+  infoItem: { flexDirection: 'row', alignItems: 'center' },
+  infoIcon: { fontSize: 16, marginRight: 4 },
+  infoText: { fontSize: 12, color: '#b0c4ff' },
   rewardContainer: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#0a1543',
     borderRadius: 8,
     padding: 8,
     marginBottom: 12,
   },
-  rewardText: {
-    fontSize: 12,
-    color: '#27ae60',
-    fontWeight: '600',
-  },
+  rewardText: { fontSize: 12, color: '#b0c4ff', fontWeight: '600' },
   startButton: {
-    backgroundColor: '#e74c3c',
+    backgroundColor: '#1b45d7',
     borderRadius: 8,
     padding: 12,
     alignItems: 'center',
   },
-  startButtonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
+  startButtonText: { color: '#ffffff', fontSize: 16, fontWeight: 'bold' },
 });
