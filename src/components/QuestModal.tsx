@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -15,18 +15,62 @@ interface QuestModalProps {
   setQuests: React.Dispatch<
     React.SetStateAction<{ pushups: string; situps: string; squats: string; run: string }>
   >;
-  timeLeft: number;
-  formatTime: (seconds: number) => string;
 }
 
-export default function QuestModal({
+export default function QuestModal({ 
   visible,
   onClose,
   quests,
   setQuests,
-  timeLeft,
-  formatTime,
 }: QuestModalProps) {
+  const [timeLeft, setTimeLeft] = useState(0);
+
+  const formatTime = (seconds: number) => {
+    const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
+    const m = Math.floor((seconds % 3600) / 60).toString().padStart(2, '0');
+    const s = Math.floor(seconds % 60).toString().padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  };
+
+  const secondsUntilMidnight = () => {
+    const now = new Date();
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    return Math.floor((midnight.getTime() - now.getTime()) / 1000);
+  };
+
+  useEffect(() => {
+    setTimeLeft(secondsUntilMidnight());
+
+    const interval = setInterval(() => {
+      const remaining = secondsUntilMidnight();
+      setTimeLeft(remaining);
+
+      if (remaining <= 0) {
+        setQuests({ pushups: '', situps: '', squats: '', run: '' });
+        setTimeLeft(secondsUntilMidnight());
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const totalGoals: Record<string, number | string> = {
+    pushups: 50,
+    situps: 50,
+    squats: 50,
+    run: '5km',
+  };
+
+  const handleInput = (goal: string, text: string) => {
+    const numeric = text.replace(/[^0-9]/g, '');
+    const formatted =
+      goal === 'run'
+        ? `${numeric || 0}/${totalGoals[goal]}`
+        : `${numeric || 0}/${totalGoals[goal]}`;
+    setQuests((prev) => ({ ...prev, [goal]: formatted }));
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.modalOverlay}>
@@ -38,20 +82,22 @@ export default function QuestModal({
 
           <Text style={styles.goalsHeader}>Goals</Text>
 
-          {['Pushups', 'Situps', 'Squats', 'Run'].map((goal, index) => (
-            <View key={index} style={styles.goalRow}>
-              <Text style={styles.goalLabel}>{goal}</Text>
-              <TextInput
-                style={styles.goalInput}
-                keyboardType="numeric"
-                placeholder="0 / 50"
-                value={quests[goal.toLowerCase()]}
-                onChangeText={(text) =>
-                  setQuests((prev) => ({ ...prev, [goal.toLowerCase()]: text }))
-                }
-              />
-            </View>
-          ))}
+          {['Pushups', 'Situps', 'Squats', 'Run'].map((goal, index) => {
+            const key = goal.toLowerCase();
+            return (
+              <View key={index} style={styles.goalRow}>
+                <Text style={styles.goalLabel}>{goal}</Text>
+                <TextInput
+                  style={styles.goalInput}
+                  keyboardType="numeric"
+                  placeholder={`0 / ${totalGoals[key]}`}
+                  placeholderTextColor={palette.textSecondary}
+                  value={quests[key]}
+                  onChangeText={(text) => handleInput(key, text)}
+                />
+              </View>
+            );
+          })}
 
           <Text
             style={[
@@ -59,10 +105,10 @@ export default function QuestModal({
               {
                 color:
                   timeLeft < 3600
-                    ? '#e74c3c'
+                    ? '#ff6b6b'
                     : timeLeft < 3 * 3600
-                    ? '#f39c12'
-                    : '#2ecc71',
+                    ? '#f5a623'
+                    : palette.textSecondary,
               },
             ]}
           >
@@ -82,30 +128,49 @@ export default function QuestModal({
   );
 }
 
+const palette = {
+  background: '#0a1543',
+  surface: '#132a73',
+  border: '#19327f',
+  primary: '#1b45d7',
+  highlight: '#021fa0',
+  textPrimary: '#ffffff',
+  textSecondary: '#b0c4ff',
+};
+
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(0,0,0,0.7)',
     padding: 20,
   },
   modalContent: {
-    backgroundColor: '#fff',
+    backgroundColor: palette.surface,
     borderRadius: 16,
     padding: 20,
+    borderWidth: 2,
+    borderColor: palette.border,
   },
   modalTitle: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: '#2c3e50',
+    color: palette.textPrimary,
     marginBottom: 8,
+    textAlign: 'center',
   },
-  modalSubtitle: { fontSize: 16, color: '#7f8c8d', marginBottom: 16 },
+  modalSubtitle: {
+    fontSize: 15,
+    color: palette.textSecondary,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
   goalsHeader: {
     fontSize: 18,
     fontWeight: 'bold',
     marginBottom: 12,
-    color: '#34495e',
+    color: palette.textPrimary,
+    textAlign: 'center',
   },
   goalRow: {
     flexDirection: 'row',
@@ -113,14 +178,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 10,
   },
-  goalLabel: { fontSize: 16, color: '#2c3e50' },
+  goalLabel: { fontSize: 16, color: palette.textPrimary },
   goalInput: {
-    width: 80,
+    width: 90,
     borderWidth: 1,
-    borderColor: '#ccc',
+    borderColor: palette.border,
     borderRadius: 8,
     padding: 6,
     textAlign: 'center',
+    backgroundColor: palette.background,
+    color: palette.textPrimary,
   },
   countdown: {
     fontSize: 16,
@@ -129,16 +196,21 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   warningText: {
-    color: '#e74c3c',
+    color: '#ff6b6b',
     textAlign: 'center',
     marginTop: 12,
     fontSize: 14,
   },
   closeButton: {
     marginTop: 20,
-    backgroundColor: '#3498db',
+    backgroundColor: palette.primary,
     borderRadius: 8,
     paddingVertical: 10,
   },
-  closeButtonText: { textAlign: 'center', color: '#fff', fontWeight: 'bold' },
+  closeButtonText: {
+    textAlign: 'center',
+    color: palette.textPrimary,
+    fontWeight: 'bold',
+    fontSize: 16,
+  },
 });

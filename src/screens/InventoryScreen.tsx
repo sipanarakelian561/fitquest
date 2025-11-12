@@ -8,7 +8,16 @@ import {
   Dimensions,
   TextInput,
 } from 'react-native';
-import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -61,7 +70,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
     return unsubscribe;
   }, [user]);
 
-  // Seed default workout-related items if none exist
   useEffect(() => {
     if (!user) return;
     if (inventoryItems.length > 0) return;
@@ -73,7 +81,7 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
       { name: 'Resistance Bands', category: 'equipment', rarity: 'common', quantity: 3, description: 'Versatile resistance training', equipped: false },
     ];
     defaults.forEach(async (it) => {
-      const id = `${it.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`;
+      const id = `${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
       try {
         await setDoc(doc(db, 'users', user.uid, 'inventory', id), it, { merge: true });
       } catch {}
@@ -83,13 +91,14 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
   const toggleEquip = async (item: InventoryItem) => {
     if (!user) return;
     try {
-      await updateDoc(doc(db, 'users', user.uid, 'inventory', item.id), { equipped: !item.equipped });
+      await updateDoc(doc(db, 'users', user.uid, 'inventory', item.id), {
+        equipped: !item.equipped,
+      });
     } catch {}
   };
 
   const useItem = async (item: InventoryItem) => {
     if (!user) return;
-    // Only implement hydration use for water bottle
     const nameLower = item.name.toLowerCase();
     const isWater = nameLower.includes('water');
     try {
@@ -101,7 +110,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
       });
     } catch {}
     if (isWater) {
-      // Increment daily hydration mission
       try {
         const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
         const snap = await getDoc(missionRef);
@@ -121,15 +129,15 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
 
   const getRarityColor = (rarity: string) => {
     switch (rarity) {
-      case 'common': return '#95a5a6';
-      case 'rare': return '#3498db';
-      case 'epic': return '#9b59b6';
-      case 'legendary': return '#f39c12';
-      default: return '#95a5a6';
+      case 'common': return '#b0c4ff';
+      case 'rare': return '#1b45d7';
+      case 'epic': return '#021fa0';
+      case 'legendary': return '#f0d100';
+      default: return '#b0c4ff';
     }
   };
 
-  const filteredItems = inventoryItems.filter(item => {
+  const filteredItems = inventoryItems.filter((item) => {
     const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
@@ -142,17 +150,16 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
         <Text style={styles.subtitle}>Manage your fitness items and equipment</Text>
       </View>
 
-      {/* Search Bar */}
       <View style={styles.searchContainer}>
         <TextInput
           style={styles.searchInput}
           placeholder="Search items..."
+          placeholderTextColor="#b0c4ff"
           value={searchQuery}
           onChangeText={setSearchQuery}
         />
       </View>
 
-      {/* Category Filter */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryContainer}>
         {categories.map((category) => (
           <TouchableOpacity
@@ -175,7 +182,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
         ))}
       </ScrollView>
 
-      {/* Inventory Grid */}
       <View style={styles.inventoryGrid}>
         {filteredItems.map((item) => (
           <View key={item.id} style={styles.itemCard}>
@@ -185,20 +191,30 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
                 <Text style={styles.rarityText}>{item.rarity.toUpperCase()}</Text>
               </View>
             </View>
-            
+
             <Text style={styles.itemDescription}>{item.description}</Text>
-            
+
             <View style={styles.itemFooter}>
-              <Text style={styles.itemCategory}>{item.category}{item.equipped ? ' • equipped' : ''}</Text>
+              <Text style={styles.itemCategory}>
+                {item.category}
+                {item.equipped ? ' • equipped' : ''}
+              </Text>
               <Text style={styles.itemQuantity}>x{item.quantity}</Text>
             </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
-              <TouchableOpacity onPress={() => toggleEquip(item)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#3498db' }}>
-                <Text style={{ color: '#fff', fontWeight: '600' }}>{item.equipped ? 'Unequip' : 'Equip'}</Text>
+
+            <View style={styles.buttonRow}>
+              <TouchableOpacity
+                onPress={() => toggleEquip(item)}
+                style={[styles.actionButton, { backgroundColor: '#1b45d7' }]}
+              >
+                <Text style={styles.buttonText}>{item.equipped ? 'Unequip' : 'Equip'}</Text>
               </TouchableOpacity>
               {item.category === 'consumables' && item.name.toLowerCase().includes('water') && (
-                <TouchableOpacity onPress={() => useItem(item)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#27ae60' }}>
-                  <Text style={{ color: '#fff', fontWeight: '600' }}>Drink</Text>
+                <TouchableOpacity
+                  onPress={() => useItem(item)}
+                  style={[styles.actionButton, { backgroundColor: '#132a73' }]}
+                >
+                  <Text style={styles.buttonText}>Drink</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -217,76 +233,41 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f9fa',
-  },
-  header: {
-    padding: 20,
-    paddingTop: 40,
-    backgroundColor: '#2c3e50',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#ffffff',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#bdc3c7',
-  },
-  searchContainer: {
-    padding: 20,
-    paddingBottom: 10,
-  },
+  container: { flex: 1, backgroundColor: '#0a1543' },
+  header: { padding: 20, paddingTop: 40, backgroundColor: '#132a73' },
+  title: { fontSize: 28, fontWeight: 'bold', color: '#ffffff', marginBottom: 4 },
+  subtitle: { fontSize: 16, color: '#b0c4ff' },
+  searchContainer: { padding: 20, paddingBottom: 10 },
   searchInput: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderRadius: 12,
     padding: 16,
     fontSize: 16,
+    color: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e1e8ed',
+    borderColor: '#19327f',
   },
-  categoryContainer: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
+  categoryContainer: { paddingHorizontal: 20, paddingBottom: 20 },
   categoryButton: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 8,
     marginRight: 12,
     borderWidth: 1,
-    borderColor: '#e1e8ed',
+    borderColor: '#19327f',
   },
-  categoryButtonSelected: {
-    backgroundColor: '#3498db',
-    borderColor: '#3498db',
-  },
-  categoryButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#2c3e50',
-  },
-  categoryButtonTextSelected: {
-    color: '#ffffff',
-  },
-  inventoryGrid: {
-    padding: 20,
-    paddingTop: 0,
-  },
+  categoryButtonSelected: { backgroundColor: '#1b45d7', borderColor: '#1b45d7' },
+  categoryButtonText: { fontSize: 14, fontWeight: '500', color: '#b0c4ff' },
+  categoryButtonTextSelected: { color: '#ffffff' },
+  inventoryGrid: { padding: 20, paddingTop: 0 },
   itemCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#132a73',
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#19327f',
   },
   itemHeader: {
     flexDirection: 'row',
@@ -294,54 +275,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  itemName: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#2c3e50',
-    flex: 1,
+  itemName: { fontSize: 18, fontWeight: 'bold', color: '#ffffff', flex: 1 },
+  rarityBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
+  rarityText: { fontSize: 10, fontWeight: 'bold', color: '#ffffff' },
+  itemDescription: { fontSize: 14, color: '#b0c4ff', marginBottom: 12 },
+  itemFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  itemCategory: { fontSize: 12, color: '#b0c4ff', textTransform: 'capitalize' },
+  itemQuantity: { fontSize: 14, fontWeight: '600', color: '#1b45d7' },
+  buttonRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  actionButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
   },
-  rarityBadge: {
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  rarityText: {
-    fontSize: 10,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  itemDescription: {
-    fontSize: 14,
-    color: '#7f8c8d',
-    marginBottom: 12,
-  },
-  itemFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  itemCategory: {
-    fontSize: 12,
-    color: '#95a5a6',
-    textTransform: 'capitalize',
-  },
-  itemQuantity: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#3498db',
-  },
-  emptyState: {
-    alignItems: 'center',
-    padding: 40,
-  },
-  emptyStateText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#7f8c8d',
-    marginBottom: 8,
-  },
-  emptyStateSubtext: {
-    fontSize: 14,
-    color: '#95a5a6',
-  },
+  buttonText: { color: '#ffffff', fontWeight: '600' },
+  emptyState: { alignItems: 'center', padding: 40 },
+  emptyStateText: { fontSize: 18, fontWeight: 'bold', color: '#b0c4ff', marginBottom: 8 },
+  emptyStateSubtext: { fontSize: 14, color: '#7f8c8d' },
 });
