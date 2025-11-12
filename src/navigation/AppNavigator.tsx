@@ -3,23 +3,9 @@ import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
+import TopHUD from '../components/TopHud';
+import { View } from 'react-native';
 
-
-type RootTabParamList = {
-  Home: undefined;
-  Workouts: undefined;
-  Food: undefined;
-  Missions: undefined;
-  Battle: undefined;
-  Inventory: undefined;
-  Profile: undefined;
-};
-
-type RootStackParamList = {
-  MainTabs: undefined;
-};
-
-// Import all screens
 import HomeScreen from '../screens/HomeScreen';
 import InventoryScreen from '../screens/InventoryScreen';
 import BattleScreen from '../screens/BattleScreen';
@@ -28,10 +14,19 @@ import ProfileScreen from '../screens/ProfileScreen';
 import FoodScreen from '../screens/FoodScreen';
 import WorkoutsScreen from '../screens/WorkoutsScreen';
 
-const Tab = createBottomTabNavigator<RootTabParamList>();
-const Stack = createStackNavigator<RootStackParamList>();
+const Tab = createBottomTabNavigator();
+const Stack = createStackNavigator();
 
-// Main Tab Navigator
+const palette = {
+  background: '#0a1543',
+  surface: '#132a73',
+  border: '#19327f',
+  primary: '#1b45d7',
+  highlight: '#021fa0',
+  textPrimary: '#ffffff',
+  textSecondary: '#b0c4ff',
+};
+
 function MainTabNavigator() {
   return (
     <Tab.Navigator
@@ -59,12 +54,12 @@ function MainTabNavigator() {
 
           return <Ionicons name={iconName} size={size} color={color} />;
         },
-        tabBarActiveTintColor: '#3498db',
-        tabBarInactiveTintColor: '#7f8c8d',
+        tabBarActiveTintColor: palette.primary,
+        tabBarInactiveTintColor: palette.textSecondary,
         tabBarStyle: {
-          backgroundColor: '#ffffff',
+          backgroundColor: palette.surface,
           borderTopWidth: 1,
-          borderTopColor: '#e1e8ed',
+          borderTopColor: palette.border,
           paddingBottom: 5,
           paddingTop: 5,
           height: 60,
@@ -106,26 +101,22 @@ function MainTabNavigator() {
         component={InventoryScreen}
         options={{ tabBarLabel: 'Inventory' }}
       />
-      <Tab.Screen 
-        name="Profile" 
-        component={ProfileScreen}
-        options={{ tabBarLabel: 'Profile' }}
-      />
     </Tab.Navigator>
   );
 }
 
-// Main App Navigator with Stack
 export default function AppNavigator() {
   return (
-    <Stack.Navigator
-      screenOptions={{
-        headerShown: false,
-      }}
-    >
-      <Stack.Screen name="MainTabs" component={MainTabNavigator} />
-    </Stack.Navigator>
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <TopHUD />
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: false,
+        }}
+      >
+        <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+        <Stack.Screen name="Profile" component={ProfileScreen} />
+      </Stack.Navigator>
+    </View>
   );
 }
-
-
