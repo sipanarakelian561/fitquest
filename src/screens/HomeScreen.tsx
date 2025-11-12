@@ -14,7 +14,8 @@ export default function HomeScreen() {
       {/* Character Placeholder */}
       <View style={styles.characterContainer}>
         <Image
-          source={{ uri: 'https://via.placeholder.com/350x500?text=Character+Image' }}
+          source={require("../assets/placeholder.jpg")}
+
           style={styles.characterImage}
           resizeMode="contain"
         />
