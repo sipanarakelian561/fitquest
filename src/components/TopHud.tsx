@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -94,7 +94,9 @@ const styles = StyleSheet.create({
     backgroundColor: palette.background,
     borderBottomWidth: 1,
     borderColor: palette.border,
-    height: 80,
+    // Extra top padding on iOS so the HUD sits comfortably below the notch / Dynamic Island
+    paddingTop: Platform.OS === 'ios' ? 60 : 0,
+    height: Platform.OS === 'ios' ? 140 : 80,
     paddingHorizontal: 10,
   },
 

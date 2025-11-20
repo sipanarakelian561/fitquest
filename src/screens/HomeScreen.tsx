@@ -40,8 +40,6 @@ export default function HomeScreen() {
         onClose={() => setModalVisible(false)}
         quests={{ pushups: '', situps: '', squats: '', run: '' }}
         setQuests={() => {}}
-        timeLeft={0}
-        formatTime={() => '00:00:00'}
       />
     </ScrollView>
   );
@@ -63,11 +61,13 @@ const styles = StyleSheet.create({
     backgroundColor: palette.background,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 40,
+    // Slight vertical padding so content sits comfortably between TopHUD and tab bar
+    paddingVertical: 16,
   },
   characterContainer: {
     width: width * 0.9,
-    height: height * 0.6,
+    // Slightly smaller so the character fits between HUD and bottom tabs on modern phones
+    height: height * 0.45,
     justifyContent: 'center',
     alignItems: 'center',
   },
