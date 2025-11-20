@@ -14,7 +14,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.fitquest.app",
+      "bundleIdentifier": "com.austenbernal.fitquest",
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -44,7 +44,18 @@
     "plugins": [
       "expo-sqlite",
       "expo-font",
-      "@react-native-firebase/app"
-    ]
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "FitQuest reads your steps, heart rate, and active energy to track progress.",
+          "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
+      }
+    }
   }
 }

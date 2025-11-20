@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CLIENT_ID</key>
+	<string>259270877581-m58q5h8t469e95605im6q26a6iohhv1l.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.259270877581-m58q5h8t469e95605im6q26a6iohhv1l</string>
 	<key>ANDROID_CLIENT_ID</key>
 	<string>259270877581-783cechejort6vv3ilgi9c27q0nmo7gn.apps.googleusercontent.com</string>
 	<key>API_KEY</key>
@@ -11,7 +15,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.fitquest.app</string>
+	<string>com.austenbernal.fitquest</string>
 	<key>PROJECT_ID</key>
 	<string>fitquest-6fef1</string>
 	<key>STORAGE_BUCKET</key>
@@ -27,6 +31,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:259270877581:ios:9ff23c4cb8b00051685dc4</string>
+	<string>1:259270877581:ios:40137b0c6170128d685dc4</string>
 </dict>
 </plist>

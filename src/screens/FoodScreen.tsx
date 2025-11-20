@@ -22,6 +22,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
+import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
 import { useAuth } from '../contexts/AuthContext';
 import { getDocs, writeBatch } from 'firebase/firestore';
 
@@ -55,6 +56,14 @@ export default function FoodScreen() {
   const [isAdding, setIsAdding] = useState(false);
   const meals = ['breakfast', 'lunch', 'dinner', 'snack'];
 
+  const [healthCalories, setHealthCalories] = useState(0);
+  const [healthSteps, setHealthSteps] = useState(0);
+  const [healthHeartRate, setHealthHeartRate] = useState<number | null>(null);
+  const [healthLoaded, setHealthLoaded] = useState(false);
+
+  const todayKey = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const [todayKey, setTodayKey] = useState(getDateKey(new Date()));
 
   // Advance day automatically so the tracker resets each day without app restart
@@ -119,6 +128,21 @@ export default function FoodScreen() {
     return unsub;
   }, [user, todayKey]);
 
+  // 🔹 Load today's HealthKit data (calories burned, steps, heart rate)
+  useEffect(() => {
+    (async () => {
+      const granted = await requestHealthPermissions();
+      if (!granted) {
+        setHealthLoaded(true);
+        return;
+      }
+      const summary = await getTodayHealthSummary();
+      setHealthCalories(summary.calories);
+      setHealthSteps(summary.steps);
+      setHealthHeartRate(summary.heartRateAvg);
+      setHealthLoaded(true);
+    })();
+  }, []);
   // Debounced FatSecret search
   useEffect(() => {
     if (!showAddFood) return;
@@ -159,7 +183,9 @@ export default function FoodScreen() {
   const getTotalCalories = () =>
     entries.reduce((t, e) => t + (e.foodCalories * e.quantity) / 100, 0);
 
-  const addFoodToMeal = async (food, quantity = 100) => {
+  const getNetCalories = () => getTotalCalories() - healthCalories;
+
+  const addFoodToMeal = async (food) => {
     if (!user) return;
     try {
       await addDoc(collection(db, 'users', user.uid, 'foodEntries'), {
@@ -286,17 +312,19 @@ export default function FoodScreen() {
       <View style={styles.summaryContainer}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryValue}>{Math.round(getTotalCalories())}</Text>
-          <Text style={styles.summaryLabel}>Calories</Text>
-        </View>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>2000</Text>
-          <Text style={styles.summaryLabel}>Goal</Text>
+          <Text style={styles.summaryLabel}>Eaten</Text>
         </View>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryValue}>
-            {Math.round((getTotalCalories() / 2000) * 100)}%
+            {healthLoaded ? Math.round(healthCalories) : '...'}
           </Text>
-          <Text style={styles.summaryLabel}>Progress</Text>
+          <Text style={styles.summaryLabel}>Burned</Text>
+        </View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryValue}>
+            {healthLoaded ? Math.round(getNetCalories()) : '...'}
+          </Text>
+          <Text style={styles.summaryLabel}>Net</Text>
         </View>
       </View>
 
