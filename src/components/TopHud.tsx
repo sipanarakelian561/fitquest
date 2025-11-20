@@ -1,11 +1,41 @@
 // @ts-nocheck
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../config/firebase';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function TopHUD() {
   const navigation = useNavigation();
+  const { user } = useAuth();
+  const [level, setLevel] = useState(1);
+  const [xp, setXp] = useState(0);
+  const [xpToNext, setXpToNext] = useState(1000);
+  const [profileImage, setProfileImage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    const ref = doc(db, 'users', user.uid);
+    const unsub = onSnapshot(ref, (snap) => {
+      const d = snap.data() || {};
+      const lvl = Number(d.level) || 1;
+      const curXp = Number(d.xp) || 0;
+      const next = Number(d.xpToNext) || Math.max(100, lvl * 1000);
+      setLevel(lvl);
+      setXp(curXp);
+      setXpToNext(next);
+      setProfileImage(typeof d.profileImage === 'string' && d.profileImage.length > 0 ? d.profileImage : null);
+    });
+    return unsub;
+  }, [user]);
+
+  const progress = useMemo(() => {
+    if (!xpToNext || xpToNext <= 0) return 0;
+    const p = Math.max(0, Math.min(1, xp / xpToNext));
+    return p;
+  }, [xp, xpToNext]);
 
   return (
     <View style={styles.container}>
@@ -15,7 +45,7 @@ export default function TopHUD() {
         onPress={() => navigation.navigate('Profile')}
       >
         <Image
-          source={{ uri: 'https://via.placeholder.com/60' }}
+          source={{ uri: profileImage || 'https://via.placeholder.com/60' }}
           style={styles.profileImage}
         />
       </TouchableOpacity>
@@ -23,10 +53,12 @@ export default function TopHUD() {
       {/* Center Section */}
       <View style={styles.centerSection}>
         <View style={styles.levelRow}>
-          <Text style={styles.levelText}>Level 50</Text>
-          <View style={styles.levelLine} />
+          <Text style={styles.levelText}>Level {level}</Text>
+          <View style={styles.levelBar}>
+            <View style={[styles.levelFill, { width: `${Math.round(progress * 100)}%` }]} />
+          </View>
         </View>
-        <Text style={styles.xpText}>0 / 50000</Text>
+        <Text style={styles.xpText}>{xp} / {xpToNext}</Text>
       </View>
 
       {/* Right Icons */}
@@ -98,11 +130,14 @@ const styles = StyleSheet.create({
     color: palette.textPrimary,
     marginRight: 8,
   },
-  levelLine: {
+  levelBar: {
     flex: 1,
     height: 1,
     backgroundColor: palette.primary,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
+  levelFill: { height: 1, backgroundColor: '#4ade80' },
   xpText: {
     fontSize: 12,
     fontWeight: '500',
