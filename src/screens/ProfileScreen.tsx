@@ -87,12 +87,6 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     }
   };
 
-  // For now, just keep the local URI and store it in Firestore.
-  // If you later move to a backend/Cloud Function, you can upload there
-  // and save the returned URL instead.
-  const uploadProfileImage = async (uri: string): Promise<string | null> => {
-    setProfileImage(uri);
-    return uri;
   const requestGalleryPermission = async (): Promise<boolean> => {
     if (Platform.OS !== 'android') return true;
     try {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -61,9 +61,6 @@ export default function FoodScreen() {
   const [healthHeartRate, setHealthHeartRate] = useState<number | null>(null);
   const [healthLoaded, setHealthLoaded] = useState(false);
 
-  const todayKey = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const [todayKey, setTodayKey] = useState(getDateKey(new Date()));
 
   // Advance day automatically so the tracker resets each day without app restart
@@ -129,19 +126,36 @@ export default function FoodScreen() {
   }, [user, todayKey]);
 
   // 🔹 Load today's HealthKit data (calories burned, steps, heart rate)
+  // and keep it refreshed while this screen is mounted.
   useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let cancelled = false;
+
+    const loadSummary = async () => {
+      if (cancelled) return;
+      const summary = await getTodayHealthSummary();
+      if (cancelled) return;
+      setHealthCalories(summary.calories);
+      setHealthSteps(summary.steps);
+      setHealthHeartRate(summary.heartRateAvg);
+      setHealthLoaded(true);
+    };
+
     (async () => {
       const granted = await requestHealthPermissions();
       if (!granted) {
         setHealthLoaded(true);
         return;
       }
-      const summary = await getTodayHealthSummary();
-      setHealthCalories(summary.calories);
-      setHealthSteps(summary.steps);
-      setHealthHeartRate(summary.heartRateAvg);
-      setHealthLoaded(true);
+      await loadSummary();
+      // Refresh roughly every 30 seconds while on this screen
+      interval = setInterval(loadSummary, 30 * 1000);
     })();
+
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
   }, []);
   // Debounced FatSecret search
   useEffect(() => {
@@ -185,7 +199,7 @@ export default function FoodScreen() {
 
   const getNetCalories = () => getTotalCalories() - healthCalories;
 
-  const addFoodToMeal = async (food) => {
+  const addFoodToMeal = async (food, quantity: number) => {
     if (!user) return;
     try {
       await addDoc(collection(db, 'users', user.uid, 'foodEntries'), {
@@ -608,7 +622,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: palette.surface,
     marginHorizontal: 20,
-    marginTop: -10,
+    // Positive margin so the calorie summary card sits below the header
+    // instead of overlapping it or other containers.
+    marginTop: 16,
     borderRadius: 12,
     padding: 20,
     borderWidth: 1,
