@@ -75,12 +75,22 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     }
   };
 
+  // For now, just keep the local URI and store it in Firestore.
+  // If you later move to a backend/Cloud Function, you can upload there
+  // and save the returned URL instead.
+  const uploadProfileImage = async (uri: string): Promise<string | null> => {
+    setProfileImage(uri);
+    return uri;
+  };
+
   const pickImage = async () => {
     const options: ImageLibraryOptions = { mediaType: 'photo', quality: 1, selectionLimit: 1 };
     const result = await launchImageLibrary(options);
     if (result.didCancel) return;
     const asset = result.assets && result.assets[0];
-    if (asset?.uri) setProfileImage(asset.uri);
+    if (asset?.uri) {
+      await uploadProfileImage(asset.uri);
+    }
   };
 
   const takePhoto = async () => {
@@ -88,7 +98,9 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     const result = await launchCamera(options);
     if (result.didCancel) return;
     const asset = result.assets && result.assets[0];
-    if (asset?.uri) setProfileImage(asset.uri);
+    if (asset?.uri) {
+      await uploadProfileImage(asset.uri);
+    }
   };
 
   const showImagePicker = () => {
