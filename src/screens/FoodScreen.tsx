@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,13 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
+import { searchFoods as fsSearchFoods, getFoodDetails, mapDetailsToPer100g, AppFood } from '../api/fatsecret';
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
+  setDoc,
   onSnapshot,
   query,
   where,
@@ -22,8 +24,13 @@ import {
 import { db } from '../config/firebase';
 import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
 import { useAuth } from '../contexts/AuthContext';
+import { getDocs, writeBatch } from 'firebase/firestore';
 
 const { width } = Dimensions.get('window');
+
+const getDateKey = (d: Date) => {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export default function FoodScreen() {
   const { user } = useAuth();
@@ -40,6 +47,13 @@ export default function FoodScreen() {
   const [newFoodFat, setNewFoodFat] = useState('');
   const [newFoodCategory, setNewFoodCategory] = useState('');
   const [newFoodServing, setNewFoodServing] = useState('100g');
+  const [fatResults, setFatResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [selectedAddFood, setSelectedAddFood] = useState<AppFood | null>(null);
+  const [quantityInput, setQuantityInput] = useState<string>('100');
+  const [selectedUnit, setSelectedUnit] = useState<'g' | 'oz' | 'cup'>('g');
+  const [isAdding, setIsAdding] = useState(false);
   const meals = ['breakfast', 'lunch', 'dinner', 'snack'];
 
   const [healthCalories, setHealthCalories] = useState(0);
@@ -50,8 +64,45 @@ export default function FoodScreen() {
   const todayKey = useMemo(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const [todayKey, setTodayKey] = useState(getDateKey(new Date()));
+
+  // Advance day automatically so the tracker resets each day without app restart
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const key = getDateKey(new Date());
+      setTodayKey((prev) => (prev === key ? prev : key));
+    }, 60 * 1000); // check every minute
+    return () => clearInterval(interval);
   }, []);
 
+  // When the day changes, clear previous food entries from Firestore
+  useEffect(() => {
+    if (!user) return;
+    const clearOldEntries = async () => {
+      try {
+        const colRef = collection(db, 'users', user.uid, 'foodEntries');
+        // Delete entries older than today
+        const olderQ = query(colRef, where('dateKey', '<', todayKey));
+        const olderSnap = await getDocs(olderQ);
+        if (!olderSnap.empty) {
+          const b = writeBatch(db);
+          olderSnap.forEach((d) => b.delete(d.ref));
+          await b.commit();
+        }
+        // Delete any accidental future-dated entries
+        const newerQ = query(colRef, where('dateKey', '>', todayKey));
+        const newerSnap = await getDocs(newerQ);
+        if (!newerSnap.empty) {
+          const b2 = writeBatch(db);
+          newerSnap.forEach((d) => b2.delete(d.ref));
+          await b2.commit();
+        }
+      } catch {
+        // silently ignore cleanup errors
+      }
+    };
+    clearOldEntries();
+  }, [user, todayKey]);
   useEffect(() => {
     if (!user) return;
     const ref = collection(db, 'users', user.uid, 'foods');
@@ -92,6 +143,36 @@ export default function FoodScreen() {
       setHealthLoaded(true);
     })();
   }, []);
+  // Debounced FatSecret search
+  useEffect(() => {
+    if (!showAddFood) return;
+    if (!searchQuery || searchQuery.trim().length < 2) {
+      setFatResults([]);
+      setSearchError(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        setIsSearching(true);
+        setSearchError(null);
+        const results = await fsSearchFoods(searchQuery.trim(), 1, 20);
+        if (!cancelled) setFatResults(results);
+      } catch (e: any) {
+        const msg = e?.message ? String(e.message) : 'Search failed. Try again.';
+        if (!cancelled) {
+          setSearchError(msg);
+          setFatResults([]);
+        }
+      } finally {
+        if (!cancelled) setIsSearching(false);
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [searchQuery, showAddFood]);
 
   const filteredFoods = foods.filter((f) =>
     f.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -109,7 +190,7 @@ export default function FoodScreen() {
     try {
       await addDoc(collection(db, 'users', user.uid, 'foodEntries'), {
         mealType: selectedMeal,
-        quantity: 100,
+        quantity,
         dateKey: todayKey,
         createdAt: serverTimestamp(),
         foodId: food.id,
@@ -123,8 +204,86 @@ export default function FoodScreen() {
       });
       setShowAddFood(false);
       setSearchQuery('');
+      setSelectedAddFood(null);
+      setQuantityInput('100');
+      setSelectedUnit('g');
     } catch (e) {
       Alert.alert('Error', 'Failed to add food');
+    }
+  };
+
+  const saveFoodForReuse = async (food: AppFood) => {
+    if (!user) return;
+    const id = `fs_${food.id}`;
+    await setDoc(doc(db, 'users', user.uid, 'foods', id), {
+      name: food.name,
+      unitGrams: food.unitGrams || null,
+      calories: food.calories,
+      protein: food.protein,
+      carbs: food.carbs,
+      fat: food.fat,
+      category: food.category,
+      serving: food.serving,
+      source: 'fatsecret',
+      sourceId: food.id,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+  };
+
+  const addFromFatSecret = async (foodId: string) => {
+    try {
+      setIsSearching(true);
+      const details = await getFoodDetails(foodId);
+      const mapped: AppFood | null = mapDetailsToPer100g(details);
+      if (!mapped) {
+        Alert.alert('Unavailable', 'Could not determine per-100g nutrition for this item.');
+        return;
+      }
+      await saveFoodForReuse(mapped);
+      setSelectedAddFood(mapped);
+      setQuantityInput('100');
+      setSelectedUnit('g');
+    } catch (e) {
+      Alert.alert('Error', 'Failed to fetch food details');
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const onSelectLocalFood = (food) => {
+    // Local saved foods already have per-100g macros
+    const mapped: AppFood = {
+      id: food.id,
+      name: food.name,
+      unitGrams: food.unitGrams || undefined,
+      calories: food.calories,
+      protein: food.protein,
+      carbs: food.carbs,
+      fat: food.fat,
+      category: food.category || 'food',
+      serving: food.serving || '100 g',
+    };
+    setSelectedAddFood(mapped);
+    setQuantityInput('100');
+    setSelectedUnit('g');
+  };
+
+  const onConfirmAdd = async () => {
+    if (!selectedAddFood) return;
+    const qtyNum = Number(quantityInput) || 0;
+    const unitGrams = selectedAddFood.unitGrams || {};
+    const grams =
+      selectedUnit === 'g'
+        ? qtyNum
+        : selectedUnit === 'oz'
+        ? qtyNum * (unitGrams.oz || 28.3495)
+        : qtyNum * (unitGrams.cup || 0);
+    const qty = Math.max(1, Math.min(2000, Math.round(grams)));
+    try {
+      setIsAdding(true);
+      await addFoodToMeal(selectedAddFood, qty);
+    } finally {
+      setIsAdding(false);
     }
   };
 
@@ -247,23 +406,182 @@ export default function FoodScreen() {
               onChangeText={setSearchQuery}
             />
 
-            <ScrollView style={styles.foodList}>
-              {filteredFoods.map((food) => (
-                <TouchableOpacity
-                  key={food.id}
-                  style={styles.foodItem}
-                  onPress={() => addFoodToMeal(food)}
-                >
-                  <View style={styles.foodItemInfo}>
-                    <Text style={styles.foodItemName}>{food.name}</Text>
-                    <Text style={styles.foodItemDetails}>
-                      {food.calories} cal • {food.protein}g protein • {food.serving}
+            {searchQuery.trim().length >= 2 && (
+              <View style={{ paddingHorizontal: 20, marginBottom: 6 }}>
+                {isSearching ? (
+                  <Text style={{ color: palette.textSecondary }}>Searching…</Text>
+                ) : searchError ? (
+                  <Text style={{ color: '#ff6b6b' }}>{searchError}</Text>
+                ) : fatResults.length === 0 ? (
+                  <Text style={{ color: palette.textSecondary }}>No results found</Text>
+                ) : null}
+              </View>
+            )}
+
+            {/* Autocomplete suggestions (top 6) */}
+            {searchQuery.trim().length >= 2 && fatResults.length > 0 && !selectedAddFood && (
+              <View style={styles.autocompleteContainer}>
+                {fatResults.slice(0, 6).map((item) => (
+                  <TouchableOpacity
+                    key={`ac_${item.food_id}`}
+                    style={styles.autocompleteItem}
+                    onPress={() => {
+                      setSearchQuery(item.food_name);
+                      addFromFatSecret(item.food_id);
+                    }}
+                    disabled={isSearching}
+                  >
+                    <Text style={styles.autocompleteText} numberOfLines={1}>
+                      {item.food_name}
+                      {item.brand_name ? ` • ${item.brand_name}` : ''}
                     </Text>
-                  </View>
-                  <Text style={styles.addIcon}>+</Text>
-                </TouchableOpacity>
-              ))}
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            <ScrollView style={styles.foodList}>
+              {/* Remote results when searching, else show user's saved foods */}
+              {searchQuery.trim().length >= 2 ? (
+                <View>
+                  {isSearching && (
+                    <Text style={{ color: palette.textSecondary, paddingHorizontal: 20, paddingBottom: 8 }}>Searching…</Text>
+                  )}
+                  {searchError && (
+                    <Text style={{ color: '#ff6b6b', paddingHorizontal: 20, paddingBottom: 8 }}>{searchError}</Text>
+                  )}
+                  {fatResults.map((item) => (
+                    <TouchableOpacity
+                      key={item.food_id}
+                      style={styles.foodItem}
+                      onPress={() => addFromFatSecret(item.food_id)}
+                      disabled={isSearching}
+                    >
+                      <View style={styles.foodItemInfo}>
+                        <Text style={styles.foodItemName}>{item.food_name}</Text>
+                        <Text style={styles.foodItemDetails}>
+                          {(item.brand_name || item.food_type || 'Food')}{item.food_description ? ` • ${item.food_description}` : ''}
+                        </Text>
+                      </View>
+                      <Text style={styles.addIcon}>+</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                filteredFoods.map((food) => (
+                  <TouchableOpacity
+                    key={food.id}
+                    style={styles.foodItem}
+                    onPress={() => onSelectLocalFood(food)}
+                  >
+                    <View style={styles.foodItemInfo}>
+                      <Text style={styles.foodItemName}>{food.name}</Text>
+                      <Text style={styles.foodItemDetails}>
+                        {food.calories} cal • {food.protein}g protein • {food.serving}
+                      </Text>
+                    </View>
+                    <Text style={styles.addIcon}>+</Text>
+                  </TouchableOpacity>
+                ))
+              )}
             </ScrollView>
+
+            {selectedAddFood && (
+              <View style={styles.quantityContainer}>
+                <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
+                  <Text style={{ color: palette.textPrimary, fontWeight: '600', marginBottom: 8 }}>
+                    {selectedAddFood.name}
+                  </Text>
+                </View>
+                {/* Unit selector */}
+                <View style={{ flexDirection: 'row', paddingHorizontal: 20, marginBottom: 8 }}>
+                  {(['g', 'oz', 'cup'] as const).map((u) => {
+                    const enabled = u === 'g' || (selectedAddFood.unitGrams && ((u === 'oz' && selectedAddFood.unitGrams.oz) || (u === 'cup' && selectedAddFood.unitGrams.cup)));
+                    return (
+                      <TouchableOpacity
+                        key={u}
+                        onPress={() => enabled && setSelectedUnit(u)}
+                        style={[styles.unitChip, selectedUnit === u && styles.unitChipSelected, !enabled && styles.unitChipDisabled]}
+                        disabled={!enabled}
+                      >
+                        <Text style={[styles.unitChipText, selectedUnit === u && styles.unitChipTextSelected, !enabled && styles.unitChipTextDisabled]}>
+                          {u.toUpperCase()}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <View style={styles.quantityRow}>
+                  <Text style={{ color: palette.textSecondary, marginRight: 8 }}>Quantity ({selectedUnit})</Text>
+                  <View style={styles.quantityInputWrap}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        const v = Number(quantityInput) || 0;
+                        const delta = selectedUnit === 'g' ? 25 : selectedUnit === 'oz' ? 1 : 0.5;
+                        const next = Math.max(delta, v - delta);
+                        setQuantityInput(String(next));
+                      }}
+                      style={styles.qtyButton}
+                    >
+                      <Text style={styles.qtyButtonText}>{selectedUnit === 'g' ? '-25' : selectedUnit === 'oz' ? '-1' : '-0.5'}</Text>
+                    </TouchableOpacity>
+                    <TextInput
+                      style={styles.quantityInput}
+                      value={quantityInput}
+                      onChangeText={setQuantityInput}
+                      keyboardType="numeric"
+                      placeholder={selectedUnit === 'g' ? '100' : selectedUnit === 'oz' ? '1' : '1'}
+                      placeholderTextColor={palette.textSecondary}
+                    />
+                    <TouchableOpacity
+                      onPress={() => {
+                        const v = Number(quantityInput) || 0;
+                        const delta = selectedUnit === 'g' ? 25 : selectedUnit === 'oz' ? 1 : 0.5;
+                        const next = v + delta;
+                        setQuantityInput(String(next));
+                      }}
+                      style={styles.qtyButton}
+                    >
+                      <Text style={styles.qtyButtonText}>{selectedUnit === 'g' ? '+25' : selectedUnit === 'oz' ? '+1' : '+0.5'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                <View style={styles.presetsRow}>
+                  {(selectedUnit === 'g' ? [50, 100, 150, 200] : selectedUnit === 'oz' ? [1, 2, 3, 4] : [0.5, 1, 1.5, 2]).map((v) => (
+                    <TouchableOpacity key={String(v)} onPress={() => setQuantityInput(String(v))} style={styles.presetChip}>
+                      <Text style={styles.presetChipText}>{v}{selectedUnit}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {/* Macro preview */}
+                <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+                  {(() => {
+                    const qtyNum = Number(quantityInput) || 0;
+                    const unitGrams = selectedAddFood.unitGrams || {};
+                    const grams =
+                      selectedUnit === 'g'
+                        ? qtyNum
+                        : selectedUnit === 'oz'
+                        ? qtyNum * (unitGrams.oz || 28.3495)
+                        : qtyNum * (unitGrams.cup || 0);
+                    const cal = Math.round((selectedAddFood.calories * grams) / 100);
+                    const pro = Math.round((selectedAddFood.protein * grams) / 100 * 10) / 10;
+                    const carb = Math.round((selectedAddFood.carbs * grams) / 100 * 10) / 10;
+                    const fat = Math.round((selectedAddFood.fat * grams) / 100 * 10) / 10;
+                    return (
+                      <Text style={{ color: palette.textSecondary }}>
+                        ≈ {cal} cal • {pro}g protein • {carb}g carbs • {fat}g fat
+                      </Text>
+                    );
+                  })()}
+                </View>
+                <View style={{ padding: 20, paddingTop: 12 }}>
+                  <TouchableOpacity disabled={isAdding} onPress={onConfirmAdd} style={styles.addPrimaryButton}>
+                    <Text style={styles.addPrimaryButtonText}>{isAdding ? 'Adding…' : 'Add to meal'}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
           </View>
         </View>
       )}
@@ -376,6 +694,25 @@ const styles = StyleSheet.create({
     padding: 12,
     margin: 20,
   },
+  autocompleteContainer: {
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    marginHorizontal: 20,
+    marginTop: -8,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  autocompleteItem: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: palette.border,
+  },
+  autocompleteText: {
+    color: palette.textSecondary,
+    fontSize: 14,
+  },
   foodList: { maxHeight: 300 },
   foodItem: {
     flexDirection: 'row',
@@ -389,4 +726,84 @@ const styles = StyleSheet.create({
   foodItemName: { color: palette.textPrimary, fontSize: 16, fontWeight: '600' },
   foodItemDetails: { color: palette.textSecondary, fontSize: 14 },
   addIcon: { fontSize: 24, color: palette.primary, fontWeight: 'bold' },
+  quantityContainer: {
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+    marginTop: 8,
+  },
+  quantityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+  },
+  quantityInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 8,
+  },
+  quantityInput: {
+    color: palette.textPrimary,
+    minWidth: 70,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    textAlign: 'center',
+  },
+  qtyButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  qtyButtonText: {
+    color: palette.primary,
+    fontWeight: '700',
+  },
+  presetsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    paddingBottom: 8,
+  },
+  presetChip: {
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginRight: 8,
+  },
+  presetChipText: { color: palette.textSecondary },
+  addPrimaryButton: {
+    backgroundColor: palette.primary,
+    borderRadius: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  addPrimaryButtonText: {
+    color: palette.textPrimary,
+    fontWeight: '700',
+    fontSize: 16,
+  },
+  unitChip: {
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginRight: 8,
+  },
+  unitChipSelected: {
+    backgroundColor: palette.primary,
+    borderColor: palette.primary,
+  },
+  unitChipDisabled: {
+    opacity: 0.5,
+  },
+  unitChipText: { color: palette.textSecondary },
+  unitChipTextSelected: { color: palette.textPrimary, fontWeight: '700' },
+  unitChipTextDisabled: { color: palette.textSecondary },
 });

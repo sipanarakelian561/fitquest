@@ -10,12 +10,15 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
+  PermissionsAndroid,
 } from 'react-native';
 import { launchCamera, launchImageLibrary, CameraOptions, ImageLibraryOptions } from 'react-native-image-picker';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import SettingsModal from '../components/SettingsModal';
+import app from '../config/firebase';
+import { getStorage as getWebStorage, ref as webStorageRef, uploadBytes, getDownloadURL as webGetDownloadURL } from 'firebase/storage';
 
 interface ProfileScreenProps {
   navigation: any;
@@ -52,6 +55,15 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     loadUserProfile();
   }, [user]);
 
+  // Proactively request gallery permission so the picker is ready on Android
+  useEffect(() => {
+    (async () => {
+      if (Platform.OS === 'android') {
+        await requestGalleryPermission();
+      }
+    })();
+  }, []);
+
   const loadUserProfile = async () => {
     if (!user) return;
     try {
@@ -81,25 +93,62 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const uploadProfileImage = async (uri: string): Promise<string | null> => {
     setProfileImage(uri);
     return uri;
+  const requestGalleryPermission = async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
+    try {
+      const perm =
+        Platform.Version >= 33
+          ? PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES
+          : PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE;
+      const already = await PermissionsAndroid.check(perm);
+      if (already) return true;
+      const status = await PermissionsAndroid.request(perm);
+      return status === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
+  };
+
+  const requestCameraPermission = async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
+    try {
+      const perm = PermissionsAndroid.PERMISSIONS.CAMERA;
+      const already = await PermissionsAndroid.check(perm);
+      if (already) return true;
+      const status = await PermissionsAndroid.request(perm);
+      return status === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
   };
 
   const pickImage = async () => {
+    const ok = await requestGalleryPermission();
+    if (!ok) {
+      Alert.alert('Permission required', 'Please allow Photos permission in Settings to pick an image.');
+      return;
+    }
     const options: ImageLibraryOptions = { mediaType: 'photo', quality: 1, selectionLimit: 1 };
     const result = await launchImageLibrary(options);
     if (result.didCancel) return;
     const asset = result.assets && result.assets[0];
     if (asset?.uri) {
-      await uploadProfileImage(asset.uri);
+      await uploadAndSaveProfileImage(asset.uri, asset.type || undefined);
     }
   };
 
   const takePhoto = async () => {
+    const ok = await requestCameraPermission();
+    if (!ok) {
+      Alert.alert('Permission required', 'Please allow Camera permission in Settings to take a photo.');
+      return;
+    }
     const options: CameraOptions = { mediaType: 'photo', quality: 1, saveToPhotos: true };
     const result = await launchCamera(options);
     if (result.didCancel) return;
     const asset = result.assets && result.assets[0];
     if (asset?.uri) {
-      await uploadProfileImage(asset.uri);
+      await uploadAndSaveProfileImage(asset.uri, asset.type || undefined);
     }
   };
 
@@ -129,7 +178,6 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
         height: parseFloat(height),
         weight: parseFloat(weight),
         fitnessGoal,
-        profileImage,
         updatedAt: new Date(),
       };
       await setDoc(doc(db, 'users', user.uid), userProfile, { merge: true });
@@ -160,6 +208,45 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     ]);
   };
 
+  const uploadAndSaveProfileImage = async (uri: string, mime?: string) => {
+    if (!user) return;
+    try {
+      setLoading(true);
+      const uriToBlob = (u: string) =>
+        new Promise<Blob>((resolve, reject) => {
+          try {
+            const xhr = new XMLHttpRequest();
+            xhr.onload = function () {
+              resolve(xhr.response);
+            };
+            xhr.onerror = function () {
+              reject(new Error('Could not convert file to blob'));
+            };
+            xhr.responseType = 'blob';
+            xhr.open('GET', u, true);
+            xhr.send(null);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      const extMatch = uri.split('?')[0].split('.');
+      const ext = extMatch.length > 1 ? extMatch.pop() : 'jpg';
+      const path = `users/${user.uid}/profile_${Date.now()}.${ext}`;
+      const storage = getWebStorage(app);
+      const ref = webStorageRef(storage, path);
+      const blob = await uriToBlob(uri);
+      const contentType = mime && mime.startsWith('image/') ? mime : 'image/jpeg';
+      await uploadBytes(ref, blob, { contentType });
+      const url = await webGetDownloadURL(ref);
+      setProfileImage(url);
+      await setDoc(doc(db, 'users', user.uid), { profileImage: url, updatedAt: new Date() }, { merge: true });
+    } catch (e: any) {
+      Alert.alert('Upload failed', e?.message ?? 'Could not upload profile image.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // 🔹 helper: generate a calorie message
   const getCalorieMessage = () => {
     if (!tdeeGoal) return 'Calories not available';
@@ -186,8 +273,7 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
         <View style={styles.profileImageContainer}>
           <TouchableOpacity
             style={styles.profileImageWrapper}
-            onPress={isEditing ? showImagePicker : undefined}
-            disabled={!isEditing}
+            onPress={showImagePicker}
           >
             {profileImage ? (
               <Image source={{ uri: profileImage }} style={styles.profileImage} />
