@@ -9,7 +9,7 @@ import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 
 // Configure Google Sign-In
 GoogleSignin.configure({
-  webClientId: '259270877581-10m2a9leo2k7idmi1nen4pq4ah9f2c0a.apps.googleusercontent.com', // Replace with your actual web client ID
+  webClientId: '259270877581-9dccs39gmtc35sdm5q9knm7bdda9mrnd.apps.googleusercontent.com', // Replace with your actual web client ID
   iosClientId: '259270877581-m58q5h8t469e95605im6q26a6iohhv1l.apps.googleusercontent.com',
   offlineAccess: true,
   forceCodeForRefreshToken: true,
