@@ -127,16 +127,24 @@ export default function FoodScreen() {
 
   // 🔹 Load today's HealthKit data (calories burned, steps, heart rate)
   // and keep it refreshed while this screen is mounted.
+  // Ensure calories/steps never "backtrack" due to partial syncs from the watch
+  // by making them monotonically non-decreasing for the current day.
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | null = null;
     let cancelled = false;
+
+    // Reset health state when the day changes
+    setHealthCalories(0);
+    setHealthSteps(0);
+    setHealthHeartRate(null);
+    setHealthLoaded(false);
 
     const loadSummary = async () => {
       if (cancelled) return;
       const summary = await getTodayHealthSummary();
       if (cancelled) return;
-      setHealthCalories(summary.calories);
-      setHealthSteps(summary.steps);
+      setHealthCalories((prev) => Math.max(prev, summary.calories));
+      setHealthSteps((prev) => Math.max(prev, summary.steps));
       setHealthHeartRate(summary.heartRateAvg);
       setHealthLoaded(true);
     };
@@ -156,7 +164,7 @@ export default function FoodScreen() {
       cancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [todayKey]);
   // Debounced FatSecret search
   useEffect(() => {
     if (!showAddFood) return;
