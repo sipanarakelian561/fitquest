@@ -14,9 +14,11 @@ import {
   onSnapshot,
   setDoc,
   updateDoc,
+  getDoc,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
 
 // @ts-nocheck
 const { width } = Dimensions.get('window');
@@ -134,6 +136,60 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
     }
     return 'all-time';
   };
+
+  // 🔹 Sync HealthKit steps into the "daily-steps" mission progress
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const syncDailyStepsMission = async () => {
+      if (cancelled) return;
+
+      const summary = await getTodayHealthSummary();
+      if (cancelled) return;
+
+      const steps = Math.max(0, Math.round(summary.steps));
+      if (!user || steps <= 0) return;
+
+      const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-steps');
+      const snap = await getDoc(missionRef);
+      if (!snap.exists()) return;
+
+      const data: any = snap.data();
+      const currentKey = getPeriodKey(data.type || 'daily');
+
+      // If the stored period doesn't match today, let the main listener reset it
+      if (data.periodKey && data.periodKey !== currentKey) {
+        return;
+      }
+
+      const currentProgress = Number(data.progress ?? 0);
+      const target = Number(data.target ?? 10000);
+      const nextProgress = Math.max(currentProgress, steps);
+
+      if (nextProgress !== currentProgress) {
+        await updateDoc(missionRef, {
+          progress: nextProgress,
+          completed: nextProgress >= target,
+        });
+      }
+    };
+
+    (async () => {
+      const granted = await requestHealthPermissions();
+      if (!granted) return;
+      await syncDailyStepsMission();
+      // Refresh roughly every 30 seconds while this screen is mounted
+      interval = setInterval(syncDailyStepsMission, 30 * 1000);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) {

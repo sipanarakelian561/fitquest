@@ -30,7 +30,7 @@ const palette = {
 
 function MainTabNavigator() {
   return (
-    <View style={{ flex: 1, backgroundColor: palette.background, paddingBottom: 2 }}>
+    <View style={{ flex: 1, backgroundColor: palette.background, paddingBottom: 26 }}>
       <Tab.Navigator
         screenOptions={({ route }) => ({
           tabBarIcon: ({ focused, color, size }) => {
