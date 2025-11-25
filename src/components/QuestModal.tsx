@@ -6,7 +6,13 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
+  Alert,
 } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { doc, updateDoc } from 'firebase/firestore';
+import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
+import { useAuth } from '../contexts/AuthContext';
+import { db } from '../config/firebase';
 
 interface QuestModalProps {
   visible: boolean;
@@ -24,6 +30,9 @@ export default function QuestModal({
   setQuests,
 }: QuestModalProps) {
   const [timeLeft, setTimeLeft] = useState(0);
+  const [distanceKm, setDistanceKm] = useState(0);
+  const [lastResetDateKey, setLastResetDateKey] = useState<string | null>(null);
+  const { user } = useAuth();
 
   const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
@@ -39,6 +48,33 @@ export default function QuestModal({
     return Math.floor((midnight.getTime() - now.getTime()) / 1000);
   };
 
+  // When the modal opens, sync the "run" quest with today's walking/running distance.
+  useEffect(() => {
+    if (!visible) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const granted = await requestHealthPermissions();
+      if (!granted || cancelled) return;
+
+      const summary = await getTodayHealthSummary();
+      if (cancelled) return;
+
+      const dist = Math.max(0, summary.distanceKm || 0);
+      setDistanceKm(dist);
+
+      setQuests((prev) => ({
+        ...prev,
+        run: `${dist.toFixed(2)}/${totalGoals.run}`,
+      }));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, setQuests]);
+
   useEffect(() => {
     setTimeLeft(secondsUntilMidnight());
 
@@ -47,8 +83,72 @@ export default function QuestModal({
       setTimeLeft(remaining);
 
       if (remaining <= 0) {
-        setQuests({ pushups: '', situps: '', squats: '', run: '' });
-        setTimeLeft(secondsUntilMidnight());
+        // Daily reset logic – apply buff or penalty and reset quests.
+        const todayKey = new Date().toISOString().slice(0, 10);
+        if (lastResetDateKey !== todayKey) {
+          const parseCount = (value: string, isRun = false) => {
+            const raw = (value || '').split('/')[0] || '0';
+            const n = isRun ? parseFloat(raw) : parseInt(raw, 10);
+            return Number.isNaN(n) ? 0 : n;
+          };
+
+          const pushupsDone = parseCount(quests.pushups);
+          const situpsDone = parseCount(quests.situps);
+          const squatsDone = parseCount(quests.squats);
+          const runDoneKm = parseCount(quests.run, true);
+
+          const pushupsGoal = 50;
+          const situpsGoal = 50;
+          const squatsGoal = 50;
+          const runGoal = 5;
+
+          const completedAll =
+            pushupsDone >= pushupsGoal &&
+            situpsDone >= situpsGoal &&
+            squatsDone >= squatsGoal &&
+            runDoneKm >= runGoal;
+
+          const questMultiplier = completedAll ? 1.1 : 0.8;
+
+          if (user) {
+            updateDoc(doc(db, 'users', user.uid), {
+              questBuffMultiplier: questMultiplier,
+              questLastResetAt: new Date().toISOString(),
+            }).catch(() => {});
+          }
+
+          if (!completedAll) {
+            // In-app notice of penalty
+            Alert.alert(
+              'Quest Failed – Penalty Applied',
+              'You did not complete your daily quest. Your battle damage and stats are reduced by 20% today.',
+            );
+
+            // Phone notification about penalty (local notification)
+            (async () => {
+              try {
+                const { status } =
+                  await Notifications.requestPermissionsAsync();
+                if (status === 'granted') {
+                  await Notifications.scheduleNotificationAsync({
+                    content: {
+                      title: 'Daily Quest Failed',
+                      body:
+                        'Your battle damage is reduced by 20% today. Complete tomorrow’s quest to restore your power!',
+                    },
+                    trigger: null, // send immediately
+                  });
+                }
+              } catch {
+                // Ignore notification errors
+              }
+            })();
+          }
+
+          setLastResetDateKey(todayKey);
+          setQuests({ pushups: '', situps: '', squats: '', run: '' });
+          setTimeLeft(secondsUntilMidnight());
+        }
       }
     }, 1000);
 
@@ -87,14 +187,21 @@ export default function QuestModal({
             return (
               <View key={index} style={styles.goalRow}>
                 <Text style={styles.goalLabel}>{goal}</Text>
-                <TextInput
-                  style={styles.goalInput}
-                  keyboardType="numeric"
-                  placeholder={`0 / ${totalGoals[key]}`}
-                  placeholderTextColor={palette.textSecondary}
-                  value={quests[key]}
-                  onChangeText={(text) => handleInput(key, text)}
-                />
+                <View style={{ alignItems: 'flex-end' }}>
+                  <TextInput
+                    style={styles.goalInput}
+                    keyboardType="numeric"
+                    placeholder={`0 / ${totalGoals[key]}`}
+                    placeholderTextColor={palette.textSecondary}
+                    value={quests[key]}
+                    onChangeText={(text) => handleInput(key, text)}
+                  />
+                  {key === 'run' && (
+                    <Text style={styles.goalNote}>
+                      {distanceKm.toFixed(2)} km from today&apos;s walk/run
+                    </Text>
+                  )}
+                </View>
               </View>
             );
           })}
@@ -188,6 +295,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     backgroundColor: palette.background,
     color: palette.textPrimary,
+  },
+  goalNote: {
+    marginTop: 4,
+    fontSize: 11,
+    color: palette.textSecondary,
   },
   countdown: {
     fontSize: 16,

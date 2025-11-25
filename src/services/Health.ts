@@ -31,15 +31,18 @@ async function getHealthKit() {
 }
 
 type HealthSummary = {
-  calories: number;      // active energy burned (kcal)
-  steps: number;         // step count
+  calories: number;            // active energy burned (kcal)
+  steps: number;               // step count
   heartRateAvg: number | null; // average bpm
+  distanceKm: number;          // walking + running distance (km)
 };
 
 const ACTIVE_ENERGY: QuantityTypeIdentifier =
   'HKQuantityTypeIdentifierActiveEnergyBurned';
 const STEP_COUNT: QuantityTypeIdentifier = 'HKQuantityTypeIdentifierStepCount';
 const HEART_RATE: QuantityTypeIdentifier = 'HKQuantityTypeIdentifierHeartRate';
+const DISTANCE_WALK_RUN: QuantityTypeIdentifier =
+  'HKQuantityTypeIdentifierDistanceWalkingRunning';
 
 function getTodayRange() {
   const now = new Date();
@@ -58,7 +61,7 @@ export async function requestHealthPermissions(): Promise<boolean> {
 
   try {
     const granted = await hk.requestAuthorization({
-      toRead: [ACTIVE_ENERGY, STEP_COUNT, HEART_RATE],
+      toRead: [ACTIVE_ENERGY, STEP_COUNT, HEART_RATE, DISTANCE_WALK_RUN],
     });
     return granted;
   } catch (e) {
@@ -69,18 +72,18 @@ export async function requestHealthPermissions(): Promise<boolean> {
 
 export async function getTodayHealthSummary(): Promise<HealthSummary> {
   if (Platform.OS !== 'ios') {
-    return { calories: 0, steps: 0, heartRateAvg: null };
+    return { calories: 0, steps: 0, heartRateAvg: null, distanceKm: 0 };
   }
 
   const hk = await getHealthKit();
   if (!hk) {
-    return { calories: 0, steps: 0, heartRateAvg: null };
+    return { calories: 0, steps: 0, heartRateAvg: null, distanceKm: 0 };
   }
 
   const { start, end } = getTodayRange();
 
   try {
-    const [energySamples, stepSamples, heartRateSamples] = await Promise.all([
+    const [energySamples, stepSamples, heartRateSamples, distanceSamples] = await Promise.all([
       hk.queryQuantitySamples(ACTIVE_ENERGY, {
         unit: 'kcal',
         filter: { startDate: start, endDate: end },
@@ -93,6 +96,10 @@ export async function getTodayHealthSummary(): Promise<HealthSummary> {
         unit: 'count/min',
         filter: { startDate: start, endDate: end },
       }),
+      hk.queryQuantitySamples(DISTANCE_WALK_RUN, {
+        unit: 'mi',
+        filter: { startDate: start, endDate: end },
+      }),
     ]);
 
     const calories = energySamples.reduce(
@@ -100,6 +107,11 @@ export async function getTodayHealthSummary(): Promise<HealthSummary> {
       0,
     );
     const steps = stepSamples.reduce((sum, s) => sum + (s.quantity || 0), 0);
+    const miles = distanceSamples.reduce(
+      (sum, s) => sum + (s.quantity || 0),
+      0,
+    );
+    const distanceKm = miles * 1.60934;
 
     const heartRateAvg =
       heartRateSamples.length > 0
@@ -107,10 +119,10 @@ export async function getTodayHealthSummary(): Promise<HealthSummary> {
           heartRateSamples.length
         : null;
 
-    return { calories, steps, heartRateAvg };
+    return { calories, steps, heartRateAvg, distanceKm };
   } catch (e) {
     console.warn('HealthKit query failed', e);
-    return { calories: 0, steps: 0, heartRateAvg: null };
+    return { calories: 0, steps: 0, heartRateAvg: null, distanceKm: 0 };
   }
 }
 

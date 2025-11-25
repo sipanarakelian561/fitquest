@@ -47,13 +47,7 @@
     "plugins": [
       "expo-sqlite",
       "expo-font",
-      [
-        "@kingstinct/react-native-healthkit",
-        {
-          "NSHealthShareUsageDescription": "FitQuest reads your steps, heart rate, and active energy to track progress.",
-          "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save."
-        }
-      ]
+      "expo-notifications"
     ],
     "extra": {
       "eas": {

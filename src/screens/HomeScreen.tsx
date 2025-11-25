@@ -8,6 +8,12 @@ const { width, height } = Dimensions.get('window');
 export default function HomeScreen() {
   const { user } = useAuth();
   const [modalVisible, setModalVisible] = useState(false);
+  const [quests, setQuests] = useState({
+    pushups: '',
+    situps: '',
+    squats: '',
+    run: '',
+  });
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -38,8 +44,8 @@ export default function HomeScreen() {
       <QuestModal
         visible={modalVisible}
         onClose={() => setModalVisible(false)}
-        quests={{ pushups: '', situps: '', squats: '', run: '' }}
-        setQuests={() => {}}
+        quests={quests}
+        setQuests={setQuests}
       />
     </ScrollView>
   );
