@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { User, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import * as Notifications from 'expo-notifications';
 import { auth, db } from '../config/firebase';
 
 interface AuthContextType {
@@ -28,6 +30,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [profileCreated, setProfileCreated] = useState(false);
 
+  const registerPushForUser = async (u: User) => {
+    try {
+      if (Platform.OS === 'web') return;
+
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      if (finalStatus !== 'granted') return;
+
+      const token = (await Notifications.getExpoPushTokenAsync()).data;
+      if (!token) return;
+
+      await setDoc(
+        doc(db, 'users', u.uid),
+        { expoPushToken: token },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Failed to register push notifications token', err);
+    }
+  };
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       console.log('Auth state changed:', user ? 'User logged in' : 'User logged out');
@@ -40,6 +67,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const hasProfile = userDoc.exists();
           console.log('Profile check result:', hasProfile);
           setProfileCreated(hasProfile);
+          // Request push notification permission and save Expo token
+          registerPushForUser(user);
         } catch (error) {
           console.error('Error checking profile:', error);
           setProfileCreated(false);
