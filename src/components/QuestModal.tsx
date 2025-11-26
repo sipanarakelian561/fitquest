@@ -171,6 +171,16 @@ export default function QuestModal({
     setQuests((prev) => ({ ...prev, [goal]: formatted }));
   };
 
+  // Helper to increment/decrement pushups, situps, squats with small buttons
+  const adjustCount = (goal: 'pushups' | 'situps' | 'squats', delta: number) => {
+    const currentRaw = (quests[goal] || '').split('/')[0] || '0';
+    const current = parseInt(currentRaw.replace(/[^0-9]/g, ''), 10);
+    const safeCurrent = Number.isNaN(current) ? 0 : current;
+    const next = Math.max(0, safeCurrent + delta);
+    const formatted = `${next}/${totalGoals[goal]}`;
+    setQuests((prev) => ({ ...prev, [goal]: formatted }));
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.modalOverlay}>
@@ -196,6 +206,22 @@ export default function QuestModal({
                     value={quests[key]}
                     onChangeText={(text) => handleInput(key, text)}
                   />
+                  {key !== 'run' && (
+                    <View style={styles.incrementRow}>
+                      <TouchableOpacity
+                        style={styles.incrementButton}
+                        onPress={() => adjustCount(key as 'pushups' | 'situps' | 'squats', -5)}
+                      >
+                        <Text style={styles.incrementText}>-5</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.incrementButton}
+                        onPress={() => adjustCount(key as 'pushups' | 'situps' | 'squats', 5)}
+                      >
+                        <Text style={styles.incrementText}>+5</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                   {key === 'run' && (
                     <Text style={styles.goalNote}>
                       {distanceKm.toFixed(2)} km from today&apos;s walk/run
@@ -295,6 +321,23 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     backgroundColor: palette.background,
     color: palette.textPrimary,
+  },
+  incrementRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 4,
+    gap: 6,
+  },
+  incrementButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: '#19327f',
+  },
+  incrementText: {
+    fontSize: 12,
+    color: palette.textPrimary,
+    fontWeight: '600',
   },
   goalNote: {
     marginTop: 4,
