@@ -1,7 +1,10 @@
 {
   "expo": {
+    "name": "fitquest",
+    "slug": "fitquest",
+
     "ios": {
-      "bundleIdentifier": "com.sipanarakelian.fitquest",
+      "bundleIdentifier": "com.fitquest.app",
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -10,19 +13,18 @@
       },
       "entitlements": {
         "com.apple.developer.healthkit": true
-      },
-      "android": {
-        "package": "com.fitquest.app",
-        "googleServicesFile": "./google-services.json"
-      },
-      "extra": {
-        "eas": {
-          "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
-        }
       }
     },
+
     "android": {
-      "package": "com.sipanarakelian.fitquest"
+      "package": "com.fitquest.app",
+      "googleServicesFile": "./google-services.json"
+    },
+
+    "extra": {
+      "eas": {
+        "projectId": "80600bba-0144-4e06-a6c5-5a7a0b3c4a3d"
+      }
     }
   }
 }
