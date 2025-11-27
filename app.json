@@ -4,7 +4,7 @@
     "slug": "fitquest",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./src/assets/FitQuestIcon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
@@ -22,18 +22,25 @@
         "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save.",
         "NSPhotoLibraryUsageDescription": "FitQuest lets you choose photos from your library for your profile and other in-app images.",
         "NSPhotoLibraryAddUsageDescription": "FitQuest can save progress images to your photo library if you choose to.",
-        "NSCameraUsageDescription": "FitQuest uses the camera so you can take profile and progress photos."
+        "NSCameraUsageDescription": "FitQuest uses the camera so you can take profile and progress photos.",
+        "UIBackgroundModes": [
+          "fetch",
+          "processing"
+        ]
+      },
+      "entitlements": {
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.background-delivery": true
       }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./src/assets/FitQuestIcon.png",
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "package": "com.fitquest.app",
-      "googleServicesFile": "./android/app/google-services.json",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
@@ -47,13 +54,7 @@
     "plugins": [
       "expo-sqlite",
       "expo-font",
-      [
-        "@kingstinct/react-native-healthkit",
-        {
-          "NSHealthShareUsageDescription": "FitQuest reads your steps, heart rate, and active energy to track progress.",
-          "NSHealthUpdateUsageDescription": "FitQuest may write workouts you choose to save."
-        }
-      ]
+      "expo-notifications"
     ],
     "extra": {
       "eas": {

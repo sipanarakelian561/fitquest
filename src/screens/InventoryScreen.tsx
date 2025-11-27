@@ -70,24 +70,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
     return unsubscribe;
   }, [user]);
 
-  useEffect(() => {
-    if (!user) return;
-    if (inventoryItems.length > 0) return;
-    const defaults: Omit<InventoryItem, 'id'>[] = [
-      { name: 'Water Bottle', category: 'consumables', rarity: 'common', quantity: 1, description: 'Stay hydrated during workouts', equipped: false },
-      { name: 'Dumbbells', category: 'equipment', rarity: 'rare', quantity: 1, description: 'Strength training accessory', equipped: false },
-      { name: 'Weight Plates', category: 'equipment', rarity: 'rare', quantity: 2, description: 'Adjustable weights for bars', equipped: false },
-      { name: 'Yoga Mat', category: 'equipment', rarity: 'common', quantity: 1, description: 'Comfort and grip for floor exercises', equipped: false },
-      { name: 'Resistance Bands', category: 'equipment', rarity: 'common', quantity: 3, description: 'Versatile resistance training', equipped: false },
-    ];
-    defaults.forEach(async (it) => {
-      const id = `${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-      try {
-        await setDoc(doc(db, 'users', user.uid, 'inventory', id), it, { merge: true });
-      } catch {}
-    });
-  }, [user, inventoryItems.length]);
-
   const toggleEquip = async (item: InventoryItem) => {
     if (!user) return;
     try {

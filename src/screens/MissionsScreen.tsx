@@ -15,6 +15,8 @@ import {
   setDoc,
   updateDoc,
   getDoc,
+  addDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -55,7 +57,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 10000,
-      reward: '50 XP + Energy Boost',
+      reward: '50 XP + Swift Boots (common gear)',
       completed: false,
     },
     {
@@ -65,7 +67,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 1,
-      reward: '100 XP + Protein Shake',
+      reward: '100 XP + Training Gloves (common gear)',
       completed: false,
     },
     {
@@ -75,7 +77,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'weekly',
       progress: 0,
       target: 5,
-      reward: '500 XP + Cardio Badge',
+      reward: '500 XP + Endurance Band (rare gear)',
       completed: false,
       deadline: '3 days left',
     },
@@ -86,7 +88,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 8,
-      reward: '75 XP + Hydration Boost',
+      reward: '75 XP + Hydration Pack (common gear)',
       completed: false,
     },
     {
@@ -96,7 +98,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'monthly',
       progress: 0,
       target: 20,
-      reward: '2000 XP + Streak Master Badge',
+      reward: '2000 XP + Streak Emblem (ultra rare gear)',
       completed: false,
       deadline: '18 days left',
     },
@@ -107,7 +109,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'special',
       progress: 0,
       target: 100,
-      reward: '10000 XP + Resolution Badge',
+      reward: '10000 XP + Resolution Relic (ultra rare gear)',
       completed: false,
     },
   ];
@@ -256,6 +258,57 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
 
   const getProgressPercentage = (p: number, t: number) => Math.min((p / t) * 100, 100);
 
+  // Map each mission to a battle item that buffs the character.
+  // Daily missions -> common, weekly -> rare, monthly/special -> ultra-rare (legendary).
+  const getBattleItemForMission = (mission: Mission) => {
+    switch (mission.id) {
+      case 'daily-steps':
+        return {
+          name: 'Swift Boots',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'Lightweight boots that slightly increase your agility and stamina.',
+        };
+      case 'daily-morning-workout':
+        return {
+          name: 'Training Gloves',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'Gloves that slightly boost your strength for melee attacks.',
+        };
+      case 'daily-hydration':
+        return {
+          name: 'Hydration Pack',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'A pack that helps you recover a bit more HP when defending.',
+        };
+      case 'weekly-cardio':
+        return {
+          name: 'Endurance Band',
+          category: 'equipment',
+          rarity: 'rare',
+          description: 'A band that meaningfully enhances your endurance and stamina.',
+        };
+      case 'monthly-streak':
+        return {
+          name: 'Streak Emblem',
+          category: 'special',
+          rarity: 'legendary',
+          description: 'An ultra-rare emblem that boosts all battle stats slightly.',
+        };
+      case 'special-new-year':
+        return {
+          name: 'Resolution Relic',
+          category: 'special',
+          rarity: 'legendary',
+          description: 'An ultra-rare relic granting a powerful bonus in battles.',
+        };
+      default:
+        return null;
+    }
+  };
+
   const claimReward = async (mission: Mission) => {
     Alert.alert(
       'Claim Reward',
@@ -281,7 +334,24 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
             }
             await updateDoc(userRef, { xp: newXp, level: nextLevel });
           }
-          Alert.alert('Reward Claimed', 'XP added to your account.');
+
+          // Grant a battle item that buffs the character, based on mission type.
+          const battleItem = getBattleItemForMission(mission);
+          if (battleItem) {
+            await addDoc(collection(db, 'users', user.uid, 'inventory'), {
+              ...battleItem,
+              quantity: 1,
+              equipped: false,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          Alert.alert(
+            'Reward Claimed',
+            battleItem
+              ? `XP added to your account and you received "${battleItem.name}" for battles!`
+              : 'XP added to your account.',
+          );
         } catch (e: any) {
           Alert.alert('Error', e?.message ?? 'Failed to claim reward');
         }

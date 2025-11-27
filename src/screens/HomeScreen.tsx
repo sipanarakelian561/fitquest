@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image, Dimensions, ScrollView } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import QuestModal from '../components/QuestModal';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -7,7 +8,14 @@ const { width, height } = Dimensions.get('window');
 
 export default function HomeScreen() {
   const { user } = useAuth();
+  const navigation = useNavigation<any>();
   const [modalVisible, setModalVisible] = useState(false);
+  const [quests, setQuests] = useState({
+    pushups: '',
+    situps: '',
+    squats: '',
+    run: '',
+  });
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -22,7 +30,10 @@ export default function HomeScreen() {
       </View>
 
       {/* Start Button */}
-      <TouchableOpacity style={styles.startButton}>
+      <TouchableOpacity
+        style={styles.startButton}
+        onPress={() => navigation.navigate('Workouts')}
+      >
         <Text style={styles.startText}>Start</Text>
       </TouchableOpacity>
 
@@ -38,8 +49,8 @@ export default function HomeScreen() {
       <QuestModal
         visible={modalVisible}
         onClose={() => setModalVisible(false)}
-        quests={{ pushups: '', situps: '', squats: '', run: '' }}
-        setQuests={() => {}}
+        quests={quests}
+        setQuests={setQuests}
       />
     </ScrollView>
   );
