@@ -26,6 +26,10 @@
         "UIBackgroundModes": [
           "fetch",
           "processing"
+        ],
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "com.austenbernal.fitquest.refresh",
+          "com.austenbernal.fitquest.processing"
         ]
       },
       "entitlements": {
