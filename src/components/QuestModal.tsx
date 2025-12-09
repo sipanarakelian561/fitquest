@@ -9,7 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
 import { useAuth } from '../contexts/AuthContext';
 import { db } from '../config/firebase';
@@ -111,10 +111,39 @@ export default function QuestModal({
           const questMultiplier = completedAll ? 1.1 : 0.8;
 
           if (user) {
-            updateDoc(doc(db, 'users', user.uid), {
-              questBuffMultiplier: questMultiplier,
-              questLastResetAt: new Date().toISOString(),
-            }).catch(() => {});
+            // Check previous multiplier and update (async)
+            (async () => {
+              try {
+                const userRef = doc(db, 'users', user.uid);
+                const userSnap = await getDoc(userRef);
+                const prevMultiplier = userSnap.exists() ? (userSnap.data() as any)?.questBuffMultiplier : 1;
+                
+                await updateDoc(userRef, {
+                  questBuffMultiplier: questMultiplier,
+                  questLastResetAt: new Date().toISOString(),
+                });
+                
+                // Send notification if quest was just completed
+                if (completedAll && prevMultiplier !== 1.1) {
+                  try {
+                    const { status } = await Notifications.requestPermissionsAsync();
+                    if (status === 'granted') {
+                      await Notifications.scheduleNotificationAsync({
+                        content: {
+                          title: 'Daily Quest Completed! 🎯',
+                          body: 'You completed all your daily quests! Your battle stats are boosted by 10% today!',
+                        },
+                        trigger: null,
+                      });
+                    }
+                  } catch {
+                    // Ignore notification errors
+                  }
+                }
+              } catch {
+                // Ignore errors
+              }
+            })();
           }
 
           if (!completedAll) {
