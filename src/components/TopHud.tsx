@@ -10,24 +10,47 @@ import { useAuth } from '../contexts/AuthContext';
 export default function TopHUD() {
   const navigation = useNavigation();
   const { user } = useAuth();
+
   const [level, setLevel] = useState(1);
   const [xp, setXp] = useState(0);
   const [xpToNext, setXpToNext] = useState(1000);
   const [profileImage, setProfileImage] = useState<string | null>(null);
 
+  // quests & energy state
+  const [dailyQuestsCompleted, setDailyQuestsCompleted] = useState(0);
+  const [dailyQuestsTarget, setDailyQuestsTarget] = useState(3);
+  const [energy, setEnergy] = useState(0);
+  const [maxEnergy, setMaxEnergy] = useState(25);
+
   useEffect(() => {
     if (!user) return;
+
     const ref = doc(db, 'users', user.uid);
     const unsub = onSnapshot(ref, (snap) => {
       const d = snap.data() || {};
+
       const lvl = Number(d.level) || 1;
       const curXp = Number(d.xp) || 0;
       const next = Number(d.xpToNext) || Math.max(100, lvl * 1000);
+
       setLevel(lvl);
       setXp(curXp);
       setXpToNext(next);
-      setProfileImage(typeof d.profileImage === 'string' && d.profileImage.length > 0 ? d.profileImage : null);
+
+      setProfileImage(
+        typeof d.profileImage === 'string' && d.profileImage.length > 0
+          ? d.profileImage
+          : null
+      );
+
+      //added: read quests + energy
+      setDailyQuestsCompleted(Number(d.dailyQuestsCompleted ?? 0));
+      setDailyQuestsTarget(Number(d.dailyQuestsTarget ?? 3));
+
+      setEnergy(Number(d.energy ?? 0));
+      setMaxEnergy(Number(d.maxEnergy ?? 25));
     });
+
     return unsub;
   }, [user]);
 
@@ -55,21 +78,43 @@ export default function TopHUD() {
         <View style={styles.levelRow}>
           <Text style={styles.levelText}>Level {level}</Text>
           <View style={styles.levelBar}>
-            <View style={[styles.levelFill, { width: `${Math.round(progress * 100)}%` }]} />
+            <View
+              style={[
+                styles.levelFill,
+                { width: `${Math.round(progress * 100)}%` },
+              ]}
+            />
           </View>
         </View>
-        <Text style={styles.xpText}>{xp} / {xpToNext}</Text>
+        <Text style={styles.xpText}>
+          {xp} / {xpToNext}
+        </Text>
       </View>
 
       {/* Right Icons */}
       <View style={styles.rightIcons}>
+        {/* Quests */}
         <View style={styles.iconBox}>
-          <Ionicons name="alert-circle-outline" size={22} color={palette.textSecondary} />
-          <Text style={styles.iconLabel}>0 / 3</Text>
+          <Ionicons
+            name="alert-circle-outline"
+            size={22}
+            color={palette.textSecondary}
+          />
+          <Text style={styles.iconLabel}>
+            {dailyQuestsCompleted} / {dailyQuestsTarget}
+          </Text>
         </View>
+
+        {/* Energy */}
         <View style={styles.iconBox}>
-          <Ionicons name="star-outline" size={22} color={palette.textSecondary} />
-          <Text style={styles.iconLabel}>25 / 25</Text>
+          <Ionicons
+            name="star-outline"
+            size={22}
+            color={palette.textSecondary}
+          />
+          <Text style={styles.iconLabel}>
+            {energy} / {maxEnergy}
+          </Text>
         </View>
       </View>
     </View>
@@ -77,15 +122,14 @@ export default function TopHUD() {
 }
 
 const palette = {
-  background: '#0a1543',   // deep blue background
-  surface: '#132a73',      // secondary background
-  border: '#19327f',       // borders/dividers
-  primary: '#1b45d7',      // bright blue accent
-  highlight: '#021fa0',    // darker accent for buttons/icons
-  textPrimary: '#ffffff',  // white text
-  textSecondary: '#b0c4ff',// muted text
+  background: '#0a1543', // deep blue background
+  surface: '#132a73', // secondary background
+  border: '#19327f', // borders/dividers
+  primary: '#1b45d7', // bright blue accent
+  highlight: '#021fa0', // darker accent for buttons/icons
+  textPrimary: '#ffffff', // white text
+  textSecondary: '#b0c4ff', // muted text
 };
-
 
 const styles = StyleSheet.create({
   container: {
@@ -100,7 +144,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
 
-  // PROFILE
+  // Profile
   profileContainer: {
     width: 60,
     height: 60,
@@ -117,7 +161,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
 
-  // CENTER (level / XP)
+  // Centering(level / XP)
   centerSection: {
     flex: 1,
     marginHorizontal: 10,
@@ -147,7 +191,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
 
-  // ICONS
+  // Icons
   rightIcons: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -161,4 +205,4 @@ const styles = StyleSheet.create({
     color: palette.textSecondary,
     marginTop: 2,
   },
-});
+ });
