@@ -81,32 +81,14 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
 
   const useItem = async (item: InventoryItem) => {
     if (!user) return;
-    const nameLower = item.name.toLowerCase();
-    const isWater = nameLower.includes('water');
     try {
       await addDoc(collection(db, 'users', user.uid, 'activity'), {
-        type: isWater ? 'hydration' : 'item_use',
-        title: isWater ? 'Drank Water' : 'Used Item',
+        type: 'item_use',
+        title: 'Used Item',
         description: item.name,
         createdAt: serverTimestamp(),
       });
     } catch {}
-    if (isWater) {
-      try {
-        const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
-        const snap = await getDoc(missionRef);
-        if (snap.exists()) {
-          const data: any = snap.data();
-          const current = Number(data.progress ?? 0);
-          const target = Number(data.target ?? 8);
-          const next = current + 1;
-          await updateDoc(missionRef, {
-            progress: next,
-            completed: next >= target,
-          });
-        }
-      } catch {}
-    }
   };
 
   const getRarityColor = (rarity: string) => {
@@ -191,14 +173,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
               >
                 <Text style={styles.buttonText}>{item.equipped ? 'Unequip' : 'Equip'}</Text>
               </TouchableOpacity>
-              {item.category === 'consumables' && item.name.toLowerCase().includes('water') && (
-                <TouchableOpacity
-                  onPress={() => useItem(item)}
-                  style={[styles.actionButton, { backgroundColor: '#132a73' }]}
-                >
-                  <Text style={styles.buttonText}>Drink</Text>
-                </TouchableOpacity>
-              )}
             </View>
           </View>
         ))}

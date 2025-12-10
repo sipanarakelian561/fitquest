@@ -23,6 +23,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { sendNotification } from '../services/Notifications';
 
 const { width } = Dimensions.get('window');
 
@@ -192,6 +193,7 @@ export default function BattleScreen() {
       setActiveOpponentIds([]);
       return;
     }
+    let previousTurnUid: string | null = null;
     const qBattles = query(
       collection(db, 'battles'),
       where('participantUids', 'array-contains', user.uid),
@@ -213,6 +215,22 @@ export default function BattleScreen() {
           active = { id: d.id, ...data };
         }
       });
+      
+      // Check if it's now the user's turn (wasn't before)
+      if (active && active.status === 'active' && active.turnUid === user.uid) {
+        if (previousTurnUid !== user.uid && previousTurnUid !== null) {
+          // Turn just changed to user
+          const oppUid = active.attackerUid === user.uid ? active.defenderUid : active.attackerUid;
+          const opp = active.players?.[oppUid];
+          const opponentName = opp?.displayName || 'Opponent';
+          sendNotification(
+            'Your Turn!',
+            `It's your turn in battle against ${opponentName}. Make your move!`
+          );
+        }
+      }
+      
+      previousTurnUid = active?.turnUid || null;
       setCurrentBattle(active);
       setActiveOpponentIds(activeOpps);
     });

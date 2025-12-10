@@ -21,6 +21,7 @@ import {
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
+import { sendNotification } from '../services/Notifications';
 
 // @ts-nocheck
 const { width } = Dimensions.get('window');
@@ -226,15 +227,28 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
             periodKey: currentKey,
           }));
         }
+        const progress = Number(data.progress ?? 0);
+        const target = Number(data.target ?? 1);
+        const wasCompleted = Boolean(data.completed);
+        const isNowCompleted = progress >= target;
+        
+        // Check if mission just completed
+        if (isNowCompleted && !wasCompleted && d.id) {
+          sendNotification(
+            'Mission Completed! 🎉',
+            `You completed "${data.title}"! Claim your reward: ${data.reward}`
+          );
+        }
+        
         list.push({
           id: d.id,
           title: data.title,
           description: data.description,
           type: data.type,
-          progress: Number(data.progress ?? 0),
-          target: Number(data.target ?? 1),
+          progress,
+          target,
           reward: data.reward,
-          completed: Boolean(data.completed),
+          completed: isNowCompleted,
           deadline: data.deadline ?? undefined,
           claimed: Boolean(data.claimed),
         });
@@ -332,6 +346,15 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
               nextLevel++;
               nextThreshold = 100 * nextLevel;
             }
+            
+            // Check if user leveled up
+            if (nextLevel > currentLevel) {
+              sendNotification(
+                'Level Up! 🚀',
+                `Congratulations! You reached level ${nextLevel}!`
+              );
+            }
+            
             await updateDoc(userRef, { xp: newXp, level: nextLevel });
           }
 
