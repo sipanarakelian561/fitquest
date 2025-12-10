@@ -39,7 +39,7 @@ export default function BattleScreen({ navigation }: BattleScreenProps) {
   const [wins, setWins] = useState<number>(0);
   const [losses, setLosses] = useState<number>(0);
 
-  // New: energy state so we can show latest value (optional, but useful)
+  //added energy state so we can show latest value (optional, but useful)
   const [energy, setEnergy] = useState<number>(0);
   const [maxEnergy, setMaxEnergy] = useState<number>(25);
 

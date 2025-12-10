@@ -203,4 +203,4 @@ const styles = StyleSheet.create({
     color: palette.textSecondary,
     marginTop: 2,
   },
-});
+ });
