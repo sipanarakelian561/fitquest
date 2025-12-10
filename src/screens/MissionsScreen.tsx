@@ -16,9 +16,14 @@ import {
   setDoc,
   updateDoc,
   runTransaction,
+  getDoc,
+  addDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
+import { sendNotification } from '../services/Notifications';
 
 const { width } = Dimensions.get('window');
 
@@ -59,7 +64,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 10000,
-      reward: '50 XP + Energy Boost',
+      reward: '50 XP + Swift Boots (common gear)',
       completed: false,
     },
     {
@@ -69,7 +74,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 1,
-      reward: '100 XP + Protein Shake',
+      reward: '100 XP + Training Gloves (common gear)',
       completed: false,
     },
     {
@@ -79,7 +84,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'weekly',
       progress: 0,
       target: 5,
-      reward: '500 XP + Cardio Badge',
+      reward: '500 XP + Endurance Band (rare gear)',
       completed: false,
       deadline: '3 days left',
     },
@@ -90,7 +95,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'daily',
       progress: 0,
       target: 8,
-      reward: '75 XP + Hydration Boost',
+      reward: '75 XP + Hydration Pack (common gear)',
       completed: false,
     },
     {
@@ -100,7 +105,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'monthly',
       progress: 0,
       target: 20,
-      reward: '2000 XP + Streak Master Badge',
+      reward: '2000 XP + Streak Emblem (ultra rare gear)',
       completed: false,
       deadline: '18 days left',
     },
@@ -111,7 +116,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
       type: 'special',
       progress: 0,
       target: 100,
-      reward: '10000 XP + Resolution Badge',
+      reward: '10000 XP + Resolution Relic (ultra rare gear)',
       completed: false,
     },
   ];
@@ -142,6 +147,60 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
     }
     return 'all-time';
   };
+
+  // 🔹 Sync HealthKit steps into the "daily-steps" mission progress
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const syncDailyStepsMission = async () => {
+      if (cancelled) return;
+
+      const summary = await getTodayHealthSummary();
+      if (cancelled) return;
+
+      const steps = Math.max(0, Math.round(summary.steps));
+      if (!user || steps <= 0) return;
+
+      const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-steps');
+      const snap = await getDoc(missionRef);
+      if (!snap.exists()) return;
+
+      const data: any = snap.data();
+      const currentKey = getPeriodKey(data.type || 'daily');
+
+      // If the stored period doesn't match today, let the main listener reset it
+      if (data.periodKey && data.periodKey !== currentKey) {
+        return;
+      }
+
+      const currentProgress = Number(data.progress ?? 0);
+      const target = Number(data.target ?? 10000);
+      const nextProgress = Math.max(currentProgress, steps);
+
+      if (nextProgress !== currentProgress) {
+        await updateDoc(missionRef, {
+          progress: nextProgress,
+          completed: nextProgress >= target,
+        });
+      }
+    };
+
+    (async () => {
+      const granted = await requestHealthPermissions();
+      if (!granted) return;
+      await syncDailyStepsMission();
+      // Refresh roughly every 30 seconds while this screen is mounted
+      interval = setInterval(syncDailyStepsMission, 30 * 1000);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) {
@@ -182,15 +241,28 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
             })
           );
         }
+        const progress = Number(data.progress ?? 0);
+        const target = Number(data.target ?? 1);
+        const wasCompleted = Boolean(data.completed);
+        const isNowCompleted = progress >= target;
+        
+        // Check if mission just completed
+        if (isNowCompleted && !wasCompleted && d.id) {
+          sendNotification(
+            'Mission Completed! 🎉',
+            `You completed "${data.title}"! Claim your reward: ${data.reward}`
+          );
+        }
+        
         list.push({
           id: d.id,
           title: data.title,
           description: data.description,
           type: data.type,
-          progress: Number(data.progress ?? 0),
-          target: Number(data.target ?? 1),
+          progress,
+          target,
           reward: data.reward,
-          completed: Boolean(data.completed),
+          completed: isNowCompleted,
           deadline: data.deadline ?? undefined,
           claimed: Boolean(data.claimed),
         });
@@ -219,6 +291,57 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
 
   const getProgressPercentage = (p: number, t: number) =>
     Math.min((p / t) * 100, 100);
+
+  // Map each mission to a battle item that buffs the character.
+  // Daily missions -> common, weekly -> rare, monthly/special -> ultra-rare (legendary).
+  const getBattleItemForMission = (mission: Mission) => {
+    switch (mission.id) {
+      case 'daily-steps':
+        return {
+          name: 'Swift Boots',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'Lightweight boots that slightly increase your agility and stamina.',
+        };
+      case 'daily-morning-workout':
+        return {
+          name: 'Training Gloves',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'Gloves that slightly boost your strength for melee attacks.',
+        };
+      case 'daily-hydration':
+        return {
+          name: 'Hydration Pack',
+          category: 'equipment',
+          rarity: 'common',
+          description: 'A pack that helps you recover a bit more HP when defending.',
+        };
+      case 'weekly-cardio':
+        return {
+          name: 'Endurance Band',
+          category: 'equipment',
+          rarity: 'rare',
+          description: 'A band that meaningfully enhances your endurance and stamina.',
+        };
+      case 'monthly-streak':
+        return {
+          name: 'Streak Emblem',
+          category: 'special',
+          rarity: 'legendary',
+          description: 'An ultra-rare emblem that boosts all battle stats slightly.',
+        };
+      case 'special-new-year':
+        return {
+          name: 'Resolution Relic',
+          category: 'special',
+          rarity: 'legendary',
+          description: 'An ultra-rare relic granting a powerful bonus in battles.',
+        };
+      default:
+        return null;
+    }
+  };
 
   const claimReward = async (mission: Mission) => {
     if (!user) return;
@@ -298,6 +421,39 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
           },
         },
       ]
+            
+            // Check if user leveled up
+            if (nextLevel > currentLevel) {
+              sendNotification(
+                'Level Up! 🚀',
+                `Congratulations! You reached level ${nextLevel}!`
+              );
+            }
+            
+            await updateDoc(userRef, { xp: newXp, level: nextLevel });
+          }
+
+          // Grant a battle item that buffs the character, based on mission type.
+          const battleItem = getBattleItemForMission(mission);
+          if (battleItem) {
+            await addDoc(collection(db, 'users', user.uid, 'inventory'), {
+              ...battleItem,
+              quantity: 1,
+              equipped: false,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          Alert.alert(
+            'Reward Claimed',
+            battleItem
+              ? `XP added to your account and you received "${battleItem.name}" for battles!`
+              : 'XP added to your account.',
+          );
+        } catch (e: any) {
+          Alert.alert('Error', e?.message ?? 'Failed to claim reward');
+        }
+      }}]
     );
   };
 

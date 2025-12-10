@@ -1,3 +1,4 @@
+// @ts-nocheck
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -7,20 +8,12 @@ import {
   TouchableOpacity,
   Dimensions,
   Alert,
+  TextInput,
 } from 'react-native';
-import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  onSnapshot,
-  query,
-  updateDoc,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { Vibration } from 'react-native';
 
 const { width } = Dimensions.get('window');
 
@@ -33,22 +26,883 @@ export default function WorkoutsScreen() {
   const [activeStartAt, setActiveStartAt] = useState(null);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
+  const [exerciseLogs, setExerciseLogs] = useState({});
+  const [nextExerciseName, setNextExerciseName] = useState<string | null>(null);
+  const [fitnessGoal, setFitnessGoal] = useState<string | null>(null);
+  const [userWeightKg, setUserWeightKg] = useState<number | null>(null);
   const timerRef = useRef(null);
 
+  // Load user's fitness goal and weight to personalize workout ordering and targets
+  useEffect(() => {
+    if (!user) {
+      setFitnessGoal(null);
+      setUserWeightKg(null);
+      return;
+    }
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'users', user.uid));
+        if (snap.exists()) {
+          const data: any = snap.data();
+          setFitnessGoal(data.fitnessGoal || null);
+          const w = typeof data.weight === 'number' ? data.weight : Number(data.weight);
+          setUserWeightKg(!isNaN(w) && w > 0 ? w : null);
+        }
+      } catch {
+        // ignore profile load errors, fall back to defaults
+      }
+    })();
+  }, [user]);
+
+  // Base workout plans with simple exercise structures.
+  // Some exercises include target reps and a weightFactor that scales suggested
+  // weight based on the user's bodyweight.
+  // Each major fitness goal has 5 plans, matching the structure you outlined.
   const workoutPlans = [
-    { id: '1', name: 'Morning Cardio Blast', duration: 30, calories: 250, difficulty: 'beginner', category: 'cardio', description: 'Start your day with energy-boosting cardio exercises' },
-    { id: '2', name: 'Upper Body Strength', duration: 45, calories: 300, difficulty: 'intermediate', category: 'strength', description: 'Build muscle and strength in your upper body' },
-    { id: '3', name: 'Yoga Flow', duration: 60, calories: 200, difficulty: 'beginner', category: 'yoga', description: 'Relaxing and strengthening yoga sequence' },
+    // 1. Weight Loss – 5 Plans
+    {
+      id: 'wl-1',
+      name: 'WL-1: Full-Body HIIT Circuit',
+      code: 'WL-1',
+      duration: 38,
+      calories: 350,
+      difficulty: 'beginner',
+      category: 'cardio',
+      bestFor: ['Weight Loss', 'General Fitness', 'Endurance Training'],
+      description: '3x/week full-body HIIT circuit with warm-up, 3 rounds, finisher, and cool-down.',
+      exercises: [
+        { id: 'warmup', name: 'Warm-up – 5 min (light jog, mobility)', type: 'timed' },
+        {
+          id: 'circuit',
+          name: 'Main Circuit – 3 rounds (40s work / 20s rest)',
+          type: 'timed',
+          notes:
+            'Squat to press, push-ups, bent-over rows, alternating reverse lunges, mountain climbers, Russian twists.',
+        },
+        {
+          id: 'finisher',
+          name: 'Finisher – 4 min high knees (Tabata 20s on / 10s off)',
+          type: 'timed',
+        },
+        { id: 'cooldown', name: 'Cool-down – 5 min walk + stretching', type: 'timed' },
+      ],
+    },
+    {
+      id: 'wl-2',
+      name: 'WL-2: Cardio + Strength Split',
+      code: 'WL-2',
+      duration: 45,
+      calories: 400,
+      difficulty: 'intermediate',
+      category: 'mixed',
+      bestFor: ['Weight Loss', 'General Fitness'],
+      description:
+        '4x/week mix of full-body strength and cardio intervals / longer steady-state cardio.',
+      exercises: [
+        {
+          id: 'strength-day',
+          name: 'Full-Body Strength (Mon/Thu)',
+          type: 'strength',
+          targetReps: 10,
+          sets: 3,
+          notes:
+            'Goblet squats, dumbbell bench press, one-arm rows, RDLs, planks. Log any main lift you want to track.',
+        },
+        {
+          id: 'cardio-intervals',
+          name: 'Cardio Intervals (Tue) – 10×(1 min fast / 1 min easy)',
+          type: 'timed',
+        },
+        {
+          id: 'long-cardio',
+          name: 'Longer Cardio (Sat) – 35–45 min steady moderate pace',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'wl-3',
+      name: 'WL-3: EMOM Burner',
+      code: 'WL-3',
+      duration: 32,
+      calories: 350,
+      difficulty: 'intermediate',
+      category: 'cardio',
+      bestFor: ['Weight Loss', 'General Fitness', 'Strength Training'],
+      description:
+        '3x/week 30–35 min EMOM-style session for efficient fat loss and conditioning.',
+      exercises: [
+        { id: 'warmup', name: 'Warm-up – 5 min', type: 'timed' },
+        {
+          id: 'emom1',
+          name: 'EMOM Block 1 – 10 min (odd: swings, even: push-ups)',
+          type: 'strength',
+          targetReps: 10,
+          sets: 10,
+          weightFactor: 0.3,
+        },
+        {
+          id: 'emom2',
+          name: 'EMOM Block 2 – 10 min (odd: lunges, even: sit-ups)',
+          type: 'strength',
+          targetReps: 12,
+          sets: 10,
+        },
+        { id: 'finisher', name: 'Finisher – 5 min brisk cardio', type: 'timed' },
+        { id: 'cooldown', name: 'Cool-down – 5 min', type: 'timed' },
+      ],
+    },
+    {
+      id: 'wl-4',
+      name: 'WL-4: Hybrid Heavy + HIIT',
+      code: 'WL-4',
+      duration: 48,
+      calories: 450,
+      difficulty: 'advanced',
+      category: 'mixed',
+      bestFor: ['Weight Loss', 'Strength Training', 'Muscle Gain'],
+      description:
+        '4x/week heavy upper/lower strength days paired with short HIIT and moderate/longer cardio days.',
+      exercises: [
+        {
+          id: 'heavy-lower',
+          name: 'Heavy Lower + HIIT (Mon)',
+          type: 'strength',
+          targetReps: 6,
+          sets: 4,
+          weightFactor: 0.7,
+          notes: 'Squats, RDLs, walking lunges, then 8×20s sprint / 40s walk.',
+        },
+        {
+          id: 'cardio-mod',
+          name: 'Moderate Cardio (Tue)',
+          type: 'timed',
+          notes: 'Similar to WL-2 intervals / steady-state.',
+        },
+        {
+          id: 'heavy-upper',
+          name: 'Heavy Upper + HIIT (Thu)',
+          type: 'strength',
+          targetReps: 6,
+          sets: 4,
+          weightFactor: 0.6,
+          notes: 'Bench/press, rows/pulldowns, overhead press + short HIIT on bike.',
+        },
+        {
+          id: 'cardio-long',
+          name: 'Longer Cardio (Sat)',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'wl-5',
+      name: 'WL-5: Low-Impact High Volume',
+      code: 'WL-5',
+      duration: 55,
+      calories: 450,
+      difficulty: 'intermediate',
+      category: 'cardio',
+      bestFor: ['Weight Loss', 'General Fitness', 'Endurance Training'],
+      description:
+        'Joint-friendly 5x/week plan with long low-impact cardio and light full-body circuits.',
+      exercises: [
+        {
+          id: 'low-impact-cardio',
+          name: 'Low-Impact Cardio Day – 30–40 min steady',
+          type: 'timed',
+        },
+        {
+          id: 'light-circuit',
+          name: 'Light Circuit Day – 3 rounds of 45s/15s stations',
+          type: 'strength',
+          targetReps: 12,
+          sets: 3,
+          notes: 'Step-ups, wall push-ups, band rows, glute bridges, seated press, bird-dogs.',
+        },
+      ],
+    },
+
+    // 2. Muscle Gain (Hypertrophy) – 5 Plans
+    {
+      id: 'mg-1',
+      name: 'MG-1: Full-Body Beginner',
+      code: 'MG-1',
+      duration: 55,
+      calories: 300,
+      difficulty: 'beginner',
+      category: 'strength',
+      bestFor: ['Muscle Gain', 'General Fitness', 'Strength Training'],
+      description:
+        '3x/week full-body A/B routine focused on foundational compound lifts and core stability.',
+      exercises: [
+        {
+          id: 'mg1-squat',
+          name: 'Squat (3×8–10)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+          weightFactor: 0.5,
+        },
+        {
+          id: 'mg1-bench',
+          name: 'Bench press / Push-ups (3×8–10)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+          weightFactor: 0.4,
+        },
+        {
+          id: 'mg1-row',
+          name: 'Bent-over row (3×8–10)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+          weightFactor: 0.4,
+        },
+        { id: 'mg1-core', name: 'Core: Plank / Side plank (3×30–45s)', type: 'timed' },
+      ],
+    },
+    {
+      id: 'mg-2',
+      name: 'MG-2: Upper/Lower Split',
+      code: 'MG-2',
+      duration: 60,
+      calories: 350,
+      difficulty: 'intermediate',
+      category: 'strength',
+      bestFor: ['Muscle Gain', 'Strength Training'],
+      description:
+        '4x/week upper/lower split with moderate-to-heavy compounds and accessory work.',
+      exercises: [
+        {
+          id: 'mg2-upper1',
+          name: 'Upper 1 (Bench, Row, Incline DB, Pulldown, Laterals, Triceps)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.6,
+        },
+        {
+          id: 'mg2-lower1',
+          name: 'Lower 1 (Squat, RDL, Leg press, Calves, Hanging leg raise)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.7,
+        },
+        {
+          id: 'mg2-upper2',
+          name: 'Upper 2 (variants of presses/rows/pulldowns)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+        },
+        {
+          id: 'mg2-lower2',
+          name: 'Lower 2 (front squats/hip thrusts variants)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+        },
+      ],
+    },
+    {
+      id: 'mg-3',
+      name: 'MG-3: Push/Pull/Legs (PPL)',
+      code: 'MG-3',
+      duration: 65,
+      calories: 400,
+      difficulty: 'advanced',
+      category: 'strength',
+      bestFor: ['Muscle Gain', 'Strength Training'],
+      description:
+        '5–6x/week high-volume PPL rotation with compounds and isolation work for all major groups.',
+      exercises: [
+        {
+          id: 'mg3-push',
+          name: 'Push Day (bench, overhead press, incline DB, laterals, triceps)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.6,
+        },
+        {
+          id: 'mg3-pull',
+          name: 'Pull Day (deadlift, pulldown, row, face pulls, curls)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.7,
+        },
+        {
+          id: 'mg3-legs',
+          name: 'Leg Day (squat, leg press, lunges, curls, calves)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.7,
+        },
+      ],
+    },
+    {
+      id: 'mg-4',
+      name: 'MG-4: Strength–Hypertrophy Hybrid',
+      code: 'MG-4',
+      duration: 60,
+      calories: 330,
+      difficulty: 'advanced',
+      category: 'strength',
+      bestFor: ['Muscle Gain', 'Strength Training'],
+      description:
+        '4x/week heavy upper/lower + volume upper/lower hybrid for strength and size.',
+      exercises: [
+        {
+          id: 'mg4-heavy-upper',
+          name: 'Heavy Upper (Bench, Pull-ups/Lat pulldown, Rows, OHP)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 5,
+          weightFactor: 0.75,
+        },
+        {
+          id: 'mg4-heavy-lower',
+          name: 'Heavy Lower (Squats, Deadlifts + accessories)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 5,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'mg4-volume-upper',
+          name: 'Volume Upper (Incline DB, cable rows, laterals, arms)',
+          type: 'strength',
+          targetReps: 10,
+          sets: 4,
+        },
+        {
+          id: 'mg4-volume-lower',
+          name: 'Volume Lower (leg press, RDL, lunges, calves)',
+          type: 'strength',
+          targetReps: 10,
+          sets: 4,
+        },
+      ],
+    },
+    {
+      id: 'mg-5',
+      name: 'MG-5: Specialized Weak-Point Plan',
+      code: 'MG-5',
+      duration: 60,
+      calories: 320,
+      difficulty: 'advanced',
+      category: 'strength',
+      bestFor: ['Muscle Gain', 'Strength Training'],
+      description:
+        '4x/week plan focusing extra volume on a weak area (e.g., glutes, chest, back).',
+      exercises: [
+        {
+          id: 'mg5-focus1',
+          name: 'Focus Day 1 (e.g., Glutes + Quads)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.7,
+        },
+        {
+          id: 'mg5-upper',
+          name: 'Upper Day (balanced pressing/rowing/arms)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+        },
+        {
+          id: 'mg5-focus2',
+          name: 'Focus Day 2 (e.g., Glutes + Hamstrings)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 4,
+          weightFactor: 0.7,
+        },
+        {
+          id: 'mg5-upper2',
+          name: 'Upper Day 2 (lighter volume)',
+          type: 'strength',
+          targetReps: 10,
+          sets: 3,
+        },
+      ],
+    },
+
+    // 3. General Fitness – 5 Plans
+    {
+      id: 'gf-1',
+      name: 'GF-1: 3-Day Full-Body + 2 Light Cardio',
+      code: 'GF-1',
+      duration: 50,
+      calories: 300,
+      difficulty: 'beginner',
+      category: 'mixed',
+      bestFor: ['General Fitness', 'Weight Loss'],
+      description:
+        'Baseline 3 strength + 2 light cardio days per week for balanced general fitness.',
+      exercises: [
+        {
+          id: 'gf1-strength',
+          name: 'Full-body strength (Mon/Wed/Fri)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+        {
+          id: 'gf1-cardio',
+          name: 'Light Cardio + Stretch (Tue/Thu – 30 min + 10 min stretch)',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'gf-2',
+      name: 'GF-2: 4-Day Strength + 1 Interval Cardio',
+      code: 'GF-2',
+      duration: 60,
+      calories: 350,
+      difficulty: 'intermediate',
+      category: 'mixed',
+      bestFor: ['General Fitness', 'Muscle Gain', 'Weight Loss'],
+      description:
+        'Upper/lower strength split plus one day of interval cardio for heart and muscle health.',
+      exercises: [
+        {
+          id: 'gf2-upper',
+          name: 'Upper Strength (Mon/Thu)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+        {
+          id: 'gf2-lower',
+          name: 'Lower Strength (Tue/Fri)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+        {
+          id: 'gf2-interval',
+          name: 'Interval Cardio (Wed or Sat – 20–25 min)',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'gf-3',
+      name: 'GF-3: Cross-Training Mix',
+      code: 'GF-3',
+      duration: 60,
+      calories: 350,
+      difficulty: 'intermediate',
+      category: 'mixed',
+      bestFor: ['General Fitness', 'Endurance Training'],
+      description:
+        '3–4x/week blend of strength circuit, different cardio modes, sport, and optional yoga/walk.',
+      exercises: [
+        { id: 'gf3-strength', name: 'Strength circuit day', type: 'strength', targetReps: 10, sets: 3 },
+        { id: 'gf3-cardio', name: 'Swim/bike day', type: 'timed' },
+        { id: 'gf3-sport', name: 'Sport day (basketball, soccer, etc.)', type: 'timed' },
+        { id: 'gf3-yoga', name: 'Optional yoga / long walk day', type: 'timed' },
+      ],
+    },
+    {
+      id: 'gf-4',
+      name: 'GF-4: Time-Crunched 30-Min Sessions',
+      code: 'GF-4',
+      duration: 30,
+      calories: 250,
+      difficulty: 'beginner',
+      category: 'mixed',
+      bestFor: ['General Fitness', 'Weight Loss'],
+      description:
+        '4x/week 30-minute circuits with a mix of strength-biased and cardio-biased days.',
+      exercises: [
+        {
+          id: 'gf4-strength',
+          name: 'Strength-Biased Circuit (2 days)',
+          type: 'strength',
+          targetReps: 12,
+          sets: 3,
+        },
+        {
+          id: 'gf4-cardio',
+          name: 'Cardio-Biased Circuit (2 days)',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'gf-5',
+      name: 'GF-5: Mobility + Strength Combo',
+      code: 'GF-5',
+      duration: 45,
+      calories: 250,
+      difficulty: 'beginner',
+      category: 'mixed',
+      bestFor: ['General Fitness', 'Strength Training', 'Endurance Training'],
+      description:
+        '3x/week sessions with mobility, full-body strength, and light cardio cool-down.',
+      exercises: [
+        { id: 'gf5-mobility', name: 'Mobility 10–15 min', type: 'timed' },
+        {
+          id: 'gf5-strength',
+          name: 'Full-body strength (squats, rows, presses, hinges)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+        { id: 'gf5-cardio', name: 'Light cardio cool-down 5–10 min', type: 'timed' },
+      ],
+    },
+
+    // 4. Endurance Training – 5 Plans
+    {
+      id: 'en-1',
+      name: 'EN-1: Start-to-Run Base',
+      code: 'EN-1',
+      duration: 35,
+      calories: 300,
+      difficulty: 'beginner',
+      category: 'cardio',
+      bestFor: ['Endurance Training', 'Weight Loss', 'General Fitness'],
+      description:
+        '3x/week beginner-friendly run/walk intervals to build a base without overdoing it.',
+      exercises: [
+        { id: 'en1-warmup', name: '5 min brisk walk', type: 'timed' },
+        {
+          id: 'en1-intervals',
+          name: '20–25 min: 1 min easy jog / 2 min walk',
+          type: 'timed',
+        },
+        { id: 'en1-cooldown', name: '5–10 min cool-down + stretch', type: 'timed' },
+      ],
+    },
+    {
+      id: 'en-2',
+      name: 'EN-2: Steady-State Foundation',
+      code: 'EN-2',
+      duration: 45,
+      calories: 400,
+      difficulty: 'intermediate',
+      category: 'cardio',
+      bestFor: ['Endurance Training', 'General Fitness'],
+      description:
+        '3–4x/week mainly conversational-pace runs/rides with one slightly longer session.',
+      exercises: [
+        { id: 'en2-easy', name: '2–3× 30–40 min easy sessions', type: 'timed' },
+        { id: 'en2-long', name: '1× 45–60 min longer session', type: 'timed' },
+      ],
+    },
+    {
+      id: 'en-3',
+      name: 'EN-3: Tempo and Intervals',
+      code: 'EN-3',
+      duration: 50,
+      calories: 450,
+      difficulty: 'advanced',
+      category: 'cardio',
+      bestFor: ['Endurance Training'],
+      description:
+        '4x/week mix of easy, tempo, and interval sessions to push aerobic and anaerobic fitness.',
+      exercises: [
+        { id: 'en3-easy', name: '2× 30–40 min easy', type: 'timed' },
+        {
+          id: 'en3-tempo',
+          name: 'Tempo: 10 min easy, 15–20 min hard, 10 min easy',
+          type: 'timed',
+        },
+        {
+          id: 'en3-interval',
+          name: 'Intervals: 4–6×3 min hard / 2–3 min easy',
+          type: 'timed',
+        },
+      ],
+    },
+    {
+      id: 'en-4',
+      name: 'EN-4: Event Prep (5K–10K)',
+      code: 'EN-4',
+      duration: 60,
+      calories: 500,
+      difficulty: 'advanced',
+      category: 'cardio',
+      bestFor: ['Endurance Training'],
+      description:
+        '4–5x/week structure designed to prep for a race event over 6–8 weeks.',
+      exercises: [
+        { id: 'en4-easy', name: 'Easy 30–40 min (Mon)', type: 'timed' },
+        {
+          id: 'en4-intervals',
+          name: 'Intervals (Tue): e.g., 8×400 m @ race pace with equal rest',
+          type: 'timed',
+        },
+        {
+          id: 'en4-tempo',
+          name: 'Tempo / race-pace run (Thu)',
+          type: 'timed',
+        },
+        { id: 'en4-long', name: 'Long run 60–75 min (Sat)', type: 'timed' },
+      ],
+    },
+    {
+      id: 'en-5',
+      name: 'EN-5: Mixed-Mode Endurance',
+      code: 'EN-5',
+      duration: 50,
+      calories: 400,
+      difficulty: 'intermediate',
+      category: 'cardio',
+      bestFor: ['Endurance Training', 'General Fitness'],
+      description:
+        '3–4x/week rotating through run, bike, row/swim, and optional hike/long walk.',
+      exercises: [
+        { id: 'en5-run', name: 'Run session 30–40 min', type: 'timed' },
+        { id: 'en5-bike', name: 'Bike session 30–40 min', type: 'timed' },
+        { id: 'en5-row', name: 'Row/Swim 30–40 min', type: 'timed' },
+        { id: 'en5-hike', name: 'Optional hike / long walk', type: 'timed' },
+      ],
+    },
+
+    // 5. Strength Training – 5 Plans
+    {
+      id: 'st-1',
+      name: 'ST-1: Novice Linear Strength',
+      code: 'ST-1',
+      duration: 55,
+      calories: 250,
+      difficulty: 'beginner',
+      category: 'strength',
+      bestFor: ['Strength Training', 'Muscle Gain'],
+      description:
+        '3x/week simple A/B linear progression with squats, presses, rows, and deadlifts.',
+      exercises: [
+        {
+          id: 'st1-squat',
+          name: 'Squat – 3×5',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'st1-bench',
+          name: 'Bench press – 3×5',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.7,
+        },
+        {
+          id: 'st1-row',
+          name: 'Barbell row – 3×5',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.6,
+        },
+        {
+          id: 'st1-deadlift',
+          name: 'Deadlift – 1×5 (heavy)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 1,
+          weightFactor: 1.0,
+        },
+      ],
+    },
+    {
+      id: 'st-2',
+      name: 'ST-2: 4-Day Upper/Lower Strength',
+      code: 'ST-2',
+      duration: 60,
+      calories: 280,
+      difficulty: 'intermediate',
+      category: 'strength',
+      bestFor: ['Strength Training', 'Muscle Gain'],
+      description:
+        '4x/week heavy and light upper/lower sessions focusing on big lifts and volume support.',
+      exercises: [
+        {
+          id: 'st2-heavy-upper',
+          name: 'Heavy Upper (3–5 sets of 3–5 reps)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 5,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'st2-heavy-lower',
+          name: 'Heavy Lower (squat/deadlift focus)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 5,
+          weightFactor: 0.9,
+        },
+        {
+          id: 'st2-light-upper',
+          name: 'Light/Volume Upper (6–8 reps)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+        {
+          id: 'st2-light-lower',
+          name: 'Light/Volume Lower (6–8 reps)',
+          type: 'strength',
+          targetReps: 8,
+          sets: 3,
+        },
+      ],
+    },
+    {
+      id: 'st-3',
+      name: 'ST-3: 5/3/1-Style Template',
+      code: 'ST-3',
+      duration: 65,
+      calories: 300,
+      difficulty: 'advanced',
+      category: 'strength',
+      bestFor: ['Strength Training'],
+      description:
+        '4x/week, each day centered around one main lift in 5/3/1 waves, plus assistance.',
+      exercises: [
+        {
+          id: 'st3-squat',
+          name: 'Squat Day (5/3/1 sets)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.85,
+        },
+        {
+          id: 'st3-bench',
+          name: 'Bench Day (5/3/1 sets)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'st3-deadlift',
+          name: 'Deadlift Day (5/3/1 sets)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.9,
+        },
+        {
+          id: 'st3-press',
+          name: 'Overhead Press Day (5/3/1 sets)',
+          type: 'strength',
+          targetReps: 5,
+          sets: 3,
+          weightFactor: 0.7,
+        },
+      ],
+    },
+    {
+      id: 'st-4',
+      name: 'ST-4: Strength + Power',
+      code: 'ST-4',
+      duration: 60,
+      calories: 300,
+      difficulty: 'advanced',
+      category: 'strength',
+      bestFor: ['Strength Training', 'Endurance Training'],
+      description:
+        '3–4x/week combining explosive lifts (jumps, cleans) with heavy strength work.',
+      exercises: [
+        {
+          id: 'st4-power-squat',
+          name: 'Power + Squat Day (box jumps + squats)',
+          type: 'strength',
+          targetReps: 3,
+          sets: 5,
+          weightFactor: 0.85,
+        },
+        {
+          id: 'st4-power-bench',
+          name: 'Bench + Med Ball Throws',
+          type: 'strength',
+          targetReps: 5,
+          sets: 4,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'st4-power-dead',
+          name: 'Deadlift + Box Jumps/Core',
+          type: 'strength',
+          targetReps: 3,
+          sets: 4,
+          weightFactor: 0.9,
+        },
+      ],
+    },
+    {
+      id: 'st-5',
+      name: 'ST-5: Strength Maintenance',
+      code: 'ST-5',
+      duration: 45,
+      calories: 230,
+      difficulty: 'intermediate',
+      category: 'strength',
+      bestFor: ['Strength Training', 'Endurance Training', 'General Fitness'],
+      description:
+        '2–3x/week short sessions to maintain strength during busy or endurance-focused phases.',
+      exercises: [
+        {
+          id: 'st5-day1',
+          name: 'Day 1: Squat, Bench, Row (3×3–5)',
+          type: 'strength',
+          targetReps: 3,
+          sets: 3,
+          weightFactor: 0.8,
+        },
+        {
+          id: 'st5-day2',
+          name: 'Day 2: Deadlift, Overhead Press, Pull-ups (2–3×3–5)',
+          type: 'strength',
+          targetReps: 3,
+          sets: 3,
+          weightFactor: 0.85,
+        },
+      ],
+    },
   ];
 
   const getDifficultyColor = (d) =>
     d === 'beginner' ? '#27ae60' : d === 'intermediate' ? '#f5a623' : '#ff6b6b';
+
+  const getDifficultyLabel = (d: string) => {
+    const upper = (d || '').toUpperCase();
+    if (upper === 'INTERMEDIATE') return 'INT';
+    if (upper === 'BEGINNER') return 'BEGIN';
+    if (upper === 'ADVANCED') return 'ADV';
+    return upper;
+  };
 
   const filteredWorkouts = workoutPlans.filter(
     (w) =>
       (selectedCategory === 'all' || w.category === selectedCategory) &&
       (selectedDifficulty === 'all' || w.difficulty === selectedDifficulty)
   );
+
+  // Sort so plans that best match the user's fitness goal appear first
+  const sortedWorkouts = [...filteredWorkouts].sort((a, b) => {
+    if (!fitnessGoal) return 0;
+    const aMatch = Array.isArray(a.bestFor) && a.bestFor.includes(fitnessGoal);
+    const bMatch = Array.isArray(b.bestFor) && b.bestFor.includes(fitnessGoal);
+    if (aMatch === bMatch) return 0;
+    return aMatch ? -1 : 1;
+  });
 
   const formatSeconds = (sec) => {
     const m = Math.floor(sec / 60);
@@ -67,6 +921,9 @@ export default function WorkoutsScreen() {
         text: 'Start',
         onPress: async () => {
           setActiveWorkout(w);
+          setCurrentExerciseIndex(0);
+          setExerciseLogs({});
+          setNextExerciseName(null);
           setActiveSessionId('temp');
           setActiveStartAt(Date.now());
           setRemainingSeconds(w.duration * 60);
@@ -81,6 +938,50 @@ export default function WorkoutsScreen() {
     setActiveWorkout(null);
     setRemainingSeconds(0);
     setIsPaused(false);
+    setCurrentExerciseIndex(0);
+    setNextExerciseName(null);
+  };
+
+  const handleNextExercise = () => {
+    if (!activeWorkout || !activeWorkout.exercises || activeWorkout.exercises.length === 0) {
+      return;
+    }
+    const nextIndex = currentExerciseIndex + 1;
+    if (nextIndex < activeWorkout.exercises.length) {
+      const next = activeWorkout.exercises[nextIndex];
+      setCurrentExerciseIndex(nextIndex);
+      setNextExerciseName(next?.name || null);
+      try {
+        Vibration.vibrate(300);
+      } catch {
+        // ignore vibration errors (e.g. simulators)
+      }
+      if (next?.name) {
+        setTimeout(() => {
+          setNextExerciseName(null);
+        }, 2000);
+      }
+    } else {
+      // Before counting the workout as completed, ensure all requirements are met
+      const unmet = (activeWorkout.exercises || []).filter((ex) => {
+        if (ex.type !== 'strength' || !ex.targetReps) return false;
+        const log = exerciseLogs[ex.id];
+        const repsDone = Number(log?.reps || 0);
+        return repsDone < ex.targetReps;
+      });
+
+      if (unmet.length > 0) {
+        const names = unmet.map((ex) => ex.name).join(', ');
+        Alert.alert(
+          'Requirements not met',
+          `You still have required reps left on: ${names}.\nUpdate your reps before finishing this workout.`
+        );
+        return;
+      }
+
+      Alert.alert('Workout complete', 'You finished all required exercises in this plan.');
+      stopWorkout();
+    }
   };
 
   useEffect(() => {
@@ -100,31 +1001,175 @@ export default function WorkoutsScreen() {
     <ScrollView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Workouts</Text>
-        <Text style={styles.subtitle}>Choose your fitness adventure</Text>
+        <Text style={styles.subtitle}>
+          {fitnessGoal
+            ? `Plans prioritized for: ${fitnessGoal}`
+            : 'Choose your fitness adventure'}
+        </Text>
       </View>
 
       {activeWorkout && (
-        <View style={styles.activeWorkoutContainer}>
-          <Text style={styles.activeWorkoutTitle}>Active Workout</Text>
-          <View style={styles.activeWorkoutCard}>
-            <Text style={styles.activeWorkoutName}>{activeWorkout.name}</Text>
-            <Text style={styles.activeWorkoutTime}>{formatSeconds(remainingSeconds)} remaining</Text>
-            <View style={styles.activeButtons}>
-              <TouchableOpacity style={styles.pauseButton} onPress={() => setIsPaused(!isPaused)}>
-                <Text style={styles.pauseText}>{isPaused ? 'Resume' : 'Pause'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.stopButton} onPress={stopWorkout}>
-                <Text style={styles.stopText}>Stop</Text>
-              </TouchableOpacity>
+        // Active workout panel with current exercise + logging
+        (() => {
+          const exercises = activeWorkout.exercises || [];
+          const currentExercise =
+            exercises.length > 0 ? exercises[currentExerciseIndex] : null;
+          const upcomingExercise =
+            exercises.length > currentExerciseIndex + 1
+              ? exercises[currentExerciseIndex + 1]
+              : null;
+          const log =
+            currentExercise && exerciseLogs[currentExercise.id]
+              ? exerciseLogs[currentExercise.id]
+              : { reps: '', weight: '' };
+          const suggestedWeight =
+            currentExercise &&
+            currentExercise.weightFactor &&
+            userWeightKg &&
+            userWeightKg > 0
+              ? Math.round(userWeightKg * currentExercise.weightFactor)
+              : null;
+          const goalMet =
+            currentExercise &&
+            currentExercise.targetReps &&
+            log &&
+            Number(log.reps || 0) >= currentExercise.targetReps;
+
+          return (
+            <View style={styles.activeWorkoutContainer}>
+              <Text style={styles.activeWorkoutTitle}>Active Workout</Text>
+              {nextExerciseName && (
+                <View style={styles.nextExerciseBanner}>
+                  <Text style={styles.nextExerciseBannerText}>
+                    Next up: {nextExerciseName}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.activeWorkoutCard}>
+                <Text style={styles.activeWorkoutName}>{activeWorkout.name}</Text>
+                <Text style={styles.activeWorkoutTime}>
+                  {formatSeconds(remainingSeconds)} remaining
+                </Text>
+
+                {currentExercise && (
+                  <View style={styles.currentExerciseBlock}>
+                    <Text style={styles.currentExerciseLabel}>Current exercise</Text>
+                    <Text style={styles.currentExerciseName}>
+                      {currentExercise.name}
+                    </Text>
+                    {suggestedWeight !== null && (
+                      <Text style={styles.suggestedWeightText}>
+                        Suggested weight: {suggestedWeight} kg
+                      </Text>
+                    )}
+                    {currentExercise.targetReps && (
+                      <Text style={styles.targetText}>
+                        Target: {currentExercise.targetReps} reps ×{' '}
+                        {currentExercise.sets || 3} sets
+                      </Text>
+                    )}
+
+                    {currentExercise.type === 'strength' && (
+                      <View style={styles.logRow}>
+                        <View style={styles.logField}>
+                          <Text style={styles.logLabel}>Reps</Text>
+                          <TextInput
+                            style={styles.logBoxInput}
+                            keyboardType="numeric"
+                            placeholder="0"
+                            placeholderTextColor={palette.textSecondary}
+                            value={log.reps}
+                            onChangeText={(text) =>
+                              setExerciseLogs((prev) => ({
+                                ...prev,
+                                [currentExercise.id]: {
+                                  ...(prev[currentExercise.id] || { reps: '', weight: '' }),
+                                  reps: text.replace(/[^0-9]/g, ''),
+                                },
+                              }))
+                            }
+                          />
+                        </View>
+                        <View style={styles.logField}>
+                          <Text style={styles.logLabel}>Weight (kg)</Text>
+                          <TextInput
+                            style={styles.logBoxInput}
+                            keyboardType="numeric"
+                            placeholder={suggestedWeight ? String(suggestedWeight) : '0'}
+                            placeholderTextColor={palette.textSecondary}
+                            value={log.weight}
+                            onChangeText={(text) =>
+                              setExerciseLogs((prev) => ({
+                                ...prev,
+                                [currentExercise.id]: {
+                                  ...(prev[currentExercise.id] || { reps: '', weight: '' }),
+                                  weight: text.replace(/[^0-9.]/g, ''),
+                                },
+                              }))
+                            }
+                          />
+                        </View>
+                      </View>
+                    )}
+
+                    {currentExercise.type === 'strength' && goalMet !== null && (
+                      <Text
+                        style={[
+                          styles.goalStatusText,
+                          goalMet ? styles.goalMet : styles.goalNotMet,
+                        ]}
+                      >
+                        {goalMet ? 'Goal met for this exercise ✅' : 'Goal not met yet'}
+                      </Text>
+                    )}
+
+                    {upcomingExercise && (
+                      <Text style={styles.upNextText}>
+                        Up next: {upcomingExercise.name}
+                      </Text>
+                    )}
+                  </View>
+                )}
+
+                <View style={styles.activeButtons}>
+                  <TouchableOpacity
+                    style={styles.pauseButton}
+                    onPress={() => setIsPaused(!isPaused)}
+                  >
+                    <Text style={styles.pauseText}>
+                      {isPaused ? 'Resume' : 'Pause'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.stopButton}
+                    onPress={stopWorkout}
+                  >
+                    <Text style={styles.stopText}>Stop</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {activeWorkout.exercises && activeWorkout.exercises.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.nextExerciseButton}
+                    onPress={handleNextExercise}
+                  >
+                    <Text style={styles.nextExerciseButtonText}>
+                      {currentExerciseIndex + 1 >= activeWorkout.exercises.length
+                        ? 'Finish Workout'
+                        : 'Next Exercise'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
-          </View>
-        </View>
+          );
+        })()
       )}
 
       {/* Filters */}
       <View style={styles.filtersContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-          {['all', 'cardio', 'strength', 'yoga'].map((c) => (
+          {['all', 'cardio', 'strength', 'mixed'].map((c) => (
             <TouchableOpacity
               key={c}
               style={[styles.filterButton, selectedCategory === c && styles.filterSelected]}
@@ -164,12 +1209,14 @@ export default function WorkoutsScreen() {
 
       <View style={styles.workoutsContainer}>
         <Text style={styles.sectionTitle}>Workout Plans</Text>
-        {filteredWorkouts.map((w) => (
+        {sortedWorkouts.map((w) => (
           <TouchableOpacity key={w.id} style={styles.workoutCard} onPress={() => startWorkout(w)}>
             <View style={styles.workoutHeader}>
               <Text style={styles.workoutName}>{w.name}</Text>
               <View style={[styles.difficultyBadge, { backgroundColor: getDifficultyColor(w.difficulty) }]}>
-                <Text style={styles.difficultyText}>{w.difficulty.toUpperCase()}</Text>
+                <Text style={styles.difficultyText} numberOfLines={1} ellipsizeMode="clip">
+                  {getDifficultyLabel(w.difficulty)}
+                </Text>
               </View>
             </View>
             <Text style={styles.workoutDescription}>{w.description}</Text>
@@ -214,11 +1261,108 @@ const styles = StyleSheet.create({
   },
   activeWorkoutName: { fontSize: 18, fontWeight: 'bold', color: palette.textPrimary },
   activeWorkoutTime: { fontSize: 16, color: palette.textSecondary, marginBottom: 10 },
+  nextExerciseBanner: {
+    backgroundColor: '#1b45d7',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+  },
+  nextExerciseBannerText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  currentExerciseBlock: {
+    width: '100%',
+    marginTop: 12,
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: '#0f225d',
+  },
+  currentExerciseLabel: {
+    fontSize: 12,
+    color: palette.textSecondary,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  currentExerciseName: {
+    fontSize: 16,
+    color: palette.textPrimary,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  suggestedWeightText: {
+    fontSize: 13,
+    color: palette.textSecondary,
+    marginBottom: 2,
+  },
+  targetText: {
+    fontSize: 13,
+    color: palette.textSecondary,
+    marginBottom: 8,
+  },
+  logRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  logField: {
+    flex: 1,
+    marginRight: 8,
+  },
+  logLabel: {
+    fontSize: 12,
+    color: palette.textSecondary,
+    marginBottom: 4,
+  },
+  logBoxInput: {
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    color: palette.textPrimary,
+    fontSize: 14,
+  },
+  goalStatusText: {
+    fontSize: 13,
+    marginTop: 6,
+  },
+  goalMet: {
+    color: '#4ade80',
+  },
+  goalNotMet: {
+    color: '#f5a623',
+  },
+  upNextText: {
+    marginTop: 8,
+    fontSize: 13,
+    color: palette.textSecondary,
+  },
   activeButtons: { flexDirection: 'row', gap: 12 },
   pauseButton: { backgroundColor: palette.primary, borderRadius: 8, paddingHorizontal: 20, paddingVertical: 8 },
   stopButton: { backgroundColor: '#ff6b6b', borderRadius: 8, paddingHorizontal: 20, paddingVertical: 8 },
   pauseText: { color: palette.textPrimary, fontWeight: 'bold' },
   stopText: { color: '#fff', fontWeight: 'bold' },
+  nextExerciseButton: {
+    marginTop: 12,
+    backgroundColor: palette.highlight,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+  },
+  nextExerciseButtonText: {
+    color: palette.textPrimary,
+    fontWeight: '700',
+    fontSize: 14,
+    textAlign: 'center',
+  },
   filtersContainer: { padding: 20, paddingTop: 10 },
   filterRow: { marginBottom: 10 },
   filterButton: {
@@ -243,10 +1387,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
-  workoutHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  workoutName: { fontSize: 18, fontWeight: 'bold', color: palette.textPrimary },
-  difficultyBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
-  difficultyText: { color: '#fff', fontWeight: 'bold', fontSize: 10 },
+  workoutHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  workoutName: {
+    flexShrink: 1,
+    marginRight: 8,
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: palette.textPrimary,
+  },
+  difficultyBadge: {
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    maxWidth: 90,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  difficultyText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 10,
+  },
   workoutDescription: { color: palette.textSecondary, marginBottom: 10 },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
   infoText: { color: palette.textSecondary, fontSize: 12 },

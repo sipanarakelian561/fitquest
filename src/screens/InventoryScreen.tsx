@@ -70,24 +70,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
     return unsubscribe;
   }, [user]);
 
-  useEffect(() => {
-    if (!user) return;
-    if (inventoryItems.length > 0) return;
-    const defaults: Omit<InventoryItem, 'id'>[] = [
-      { name: 'Water Bottle', category: 'consumables', rarity: 'common', quantity: 1, description: 'Stay hydrated during workouts', equipped: false },
-      { name: 'Dumbbells', category: 'equipment', rarity: 'rare', quantity: 1, description: 'Strength training accessory', equipped: false },
-      { name: 'Weight Plates', category: 'equipment', rarity: 'rare', quantity: 2, description: 'Adjustable weights for bars', equipped: false },
-      { name: 'Yoga Mat', category: 'equipment', rarity: 'common', quantity: 1, description: 'Comfort and grip for floor exercises', equipped: false },
-      { name: 'Resistance Bands', category: 'equipment', rarity: 'common', quantity: 3, description: 'Versatile resistance training', equipped: false },
-    ];
-    defaults.forEach(async (it) => {
-      const id = `${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-      try {
-        await setDoc(doc(db, 'users', user.uid, 'inventory', id), it, { merge: true });
-      } catch {}
-    });
-  }, [user, inventoryItems.length]);
-
   const toggleEquip = async (item: InventoryItem) => {
     if (!user) return;
     try {
@@ -99,32 +81,14 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
 
   const useItem = async (item: InventoryItem) => {
     if (!user) return;
-    const nameLower = item.name.toLowerCase();
-    const isWater = nameLower.includes('water');
     try {
       await addDoc(collection(db, 'users', user.uid, 'activity'), {
-        type: isWater ? 'hydration' : 'item_use',
-        title: isWater ? 'Drank Water' : 'Used Item',
+        type: 'item_use',
+        title: 'Used Item',
         description: item.name,
         createdAt: serverTimestamp(),
       });
     } catch {}
-    if (isWater) {
-      try {
-        const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
-        const snap = await getDoc(missionRef);
-        if (snap.exists()) {
-          const data: any = snap.data();
-          const current = Number(data.progress ?? 0);
-          const target = Number(data.target ?? 8);
-          const next = current + 1;
-          await updateDoc(missionRef, {
-            progress: next,
-            completed: next >= target,
-          });
-        }
-      } catch {}
-    }
   };
 
   const getRarityColor = (rarity: string) => {
@@ -209,14 +173,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
               >
                 <Text style={styles.buttonText}>{item.equipped ? 'Unequip' : 'Equip'}</Text>
               </TouchableOpacity>
-              {item.category === 'consumables' && item.name.toLowerCase().includes('water') && (
-                <TouchableOpacity
-                  onPress={() => useItem(item)}
-                  style={[styles.actionButton, { backgroundColor: '#132a73' }]}
-                >
-                  <Text style={styles.buttonText}>Drink</Text>
-                </TouchableOpacity>
-              )}
             </View>
           </View>
         ))}

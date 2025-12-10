@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -20,8 +20,11 @@ import {
   query,
   where,
   serverTimestamp,
+  getDoc,
+  updateDoc,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
+import { getTodayHealthSummary, requestHealthPermissions } from '../services/Health';
 import { useAuth } from '../contexts/AuthContext';
 import { getDocs, writeBatch } from 'firebase/firestore';
 
@@ -29,6 +32,16 @@ const { width } = Dimensions.get('window');
 
 const getDateKey = (d: Date) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const getPeriodKey = (type: string, now = new Date()) => {
+  if (type === 'daily') {
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return 'all-time';
 };
 
 export default function FoodScreen() {
@@ -53,7 +66,15 @@ export default function FoodScreen() {
   const [quantityInput, setQuantityInput] = useState<string>('100');
   const [selectedUnit, setSelectedUnit] = useState<'g' | 'oz' | 'cup'>('g');
   const [isAdding, setIsAdding] = useState(false);
+  const [waterEntries, setWaterEntries] = useState<any[]>([]);
   const meals = ['breakfast', 'lunch', 'dinner', 'snack'];
+
+  const [healthCalories, setHealthCalories] = useState(0);
+  const [healthSteps, setHealthSteps] = useState(0);
+  const [healthHeartRate, setHealthHeartRate] = useState<number | null>(null);
+  const [healthLoaded, setHealthLoaded] = useState(false);
+  const [tdeeGoal, setTdeeGoal] = useState<number | null>(null);
+  const [userWeight, setUserWeight] = useState<number | null>(null);
 
   const [todayKey, setTodayKey] = useState(getDateKey(new Date()));
 
@@ -66,27 +87,43 @@ export default function FoodScreen() {
     return () => clearInterval(interval);
   }, []);
 
-  // When the day changes, clear previous food entries from Firestore
+  // When the day changes, clear previous food and water entries from Firestore
   useEffect(() => {
     if (!user) return;
     const clearOldEntries = async () => {
       try {
-        const colRef = collection(db, 'users', user.uid, 'foodEntries');
-        // Delete entries older than today
-        const olderQ = query(colRef, where('dateKey', '<', todayKey));
-        const olderSnap = await getDocs(olderQ);
-        if (!olderSnap.empty) {
+        // Clear old food entries
+        const foodColRef = collection(db, 'users', user.uid, 'foodEntries');
+        const olderFoodQ = query(foodColRef, where('dateKey', '<', todayKey));
+        const olderFoodSnap = await getDocs(olderFoodQ);
+        if (!olderFoodSnap.empty) {
           const b = writeBatch(db);
-          olderSnap.forEach((d) => b.delete(d.ref));
+          olderFoodSnap.forEach((d) => b.delete(d.ref));
           await b.commit();
         }
-        // Delete any accidental future-dated entries
-        const newerQ = query(colRef, where('dateKey', '>', todayKey));
-        const newerSnap = await getDocs(newerQ);
-        if (!newerSnap.empty) {
+        const newerFoodQ = query(foodColRef, where('dateKey', '>', todayKey));
+        const newerFoodSnap = await getDocs(newerFoodQ);
+        if (!newerFoodSnap.empty) {
           const b2 = writeBatch(db);
-          newerSnap.forEach((d) => b2.delete(d.ref));
+          newerFoodSnap.forEach((d) => b2.delete(d.ref));
           await b2.commit();
+        }
+        
+        // Clear old water entries
+        const waterColRef = collection(db, 'users', user.uid, 'waterEntries');
+        const olderWaterQ = query(waterColRef, where('dateKey', '<', todayKey));
+        const olderWaterSnap = await getDocs(olderWaterQ);
+        if (!olderWaterSnap.empty) {
+          const b3 = writeBatch(db);
+          olderWaterSnap.forEach((d) => b3.delete(d.ref));
+          await b3.commit();
+        }
+        const newerWaterQ = query(waterColRef, where('dateKey', '>', todayKey));
+        const newerWaterSnap = await getDocs(newerWaterQ);
+        if (!newerWaterSnap.empty) {
+          const b4 = writeBatch(db);
+          newerWaterSnap.forEach((d) => b4.delete(d.ref));
+          await b4.commit();
         }
       } catch {
         // silently ignore cleanup errors
@@ -108,6 +145,20 @@ export default function FoodScreen() {
     return unsub;
   }, [user]);
 
+  // Load user profile for calorie goal and weight
+  useEffect(() => {
+    if (!user) return;
+    const userRef = doc(db, 'users', user.uid);
+    const unsub = onSnapshot(userRef, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        setTdeeGoal(data?.tdeeGoal || null);
+        setUserWeight(data?.weight || null);
+      }
+    });
+    return unsub;
+  }, [user]);
+
   useEffect(() => {
     if (!user) return;
     const q = query(collection(db, 'users', user.uid, 'foodEntries'), where('dateKey', '==', todayKey));
@@ -119,6 +170,57 @@ export default function FoodScreen() {
     return unsub;
   }, [user, todayKey]);
 
+  useEffect(() => {
+    if (!user) return;
+    const q = query(collection(db, 'users', user.uid, 'waterEntries'), where('dateKey', '==', todayKey));
+    const unsub = onSnapshot(q, (snap) => {
+      const list = [];
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      setWaterEntries(list);
+    });
+    return unsub;
+  }, [user, todayKey]);
+
+  // 🔹 Load today's HealthKit data (calories burned, steps, heart rate)
+  // and keep it refreshed while this screen is mounted.
+  // Ensure calories/steps never "backtrack" due to partial syncs from the watch
+  // by making them monotonically non-decreasing for the current day.
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let cancelled = false;
+
+    // Reset health state when the day changes
+    setHealthCalories(0);
+    setHealthSteps(0);
+    setHealthHeartRate(null);
+    setHealthLoaded(false);
+
+    const loadSummary = async () => {
+      if (cancelled) return;
+      const summary = await getTodayHealthSummary();
+      if (cancelled) return;
+      setHealthCalories((prev) => Math.max(prev, summary.calories));
+      setHealthSteps((prev) => Math.max(prev, summary.steps));
+      setHealthHeartRate(summary.heartRateAvg);
+      setHealthLoaded(true);
+    };
+
+    (async () => {
+      const granted = await requestHealthPermissions();
+      if (!granted) {
+        setHealthLoaded(true);
+        return;
+      }
+      await loadSummary();
+      // Refresh roughly every 30 seconds while on this screen
+      interval = setInterval(loadSummary, 30 * 1000);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
+  }, [todayKey]);
   // Debounced FatSecret search
   useEffect(() => {
     if (!showAddFood) return;
@@ -159,7 +261,63 @@ export default function FoodScreen() {
   const getTotalCalories = () =>
     entries.reduce((t, e) => t + (e.foodCalories * e.quantity) / 100, 0);
 
-  const addFoodToMeal = async (food, quantity = 100) => {
+  const getNetCalories = () => getTotalCalories() - healthCalories;
+
+  const getRemainingCalories = () => {
+    if (!tdeeGoal) return null;
+    return tdeeGoal - getTotalCalories();
+  };
+
+  const getTotalProtein = () =>
+    entries.reduce((t, e) => t + (e.foodProtein * e.quantity) / 100, 0);
+
+  const getTotalCarbs = () =>
+    entries.reduce((t, e) => t + (e.foodCarbs * e.quantity) / 100, 0);
+
+  const getTotalFat = () =>
+    entries.reduce((t, e) => t + (e.foodFat * e.quantity) / 100, 0);
+
+  // Calculate macro goals (protein: 0.8-1g per lb, then split remaining calories between carbs/fats)
+  const getProteinGoal = () => {
+    if (!userWeight) return null;
+    // 1g per lb body weight
+    return userWeight * 1;
+  };
+
+  const getMacroGoals = () => {
+    // Use default weight if not set (150 lbs)
+    const weight = userWeight || 150;
+    if (!tdeeGoal) {
+      // If no TDEE goal, use default 2000 calories
+      const defaultCalories = 2000;
+      const proteinGrams = weight * 1; // 1g per lb
+      const proteinCalories = proteinGrams * 4;
+      const remainingCalories = defaultCalories - proteinCalories;
+      const carbsCalories = remainingCalories * 0.5;
+      const fatCalories = remainingCalories * 0.5;
+      return {
+        protein: proteinGrams,
+        carbs: carbsCalories / 4,
+        fat: fatCalories / 9,
+      };
+    }
+    const proteinGrams = weight * 1; // 1g per lb
+    const proteinCalories = proteinGrams * 4; // 4 cal per gram
+    const remainingCalories = tdeeGoal - proteinCalories;
+    // Split remaining 50/50 between carbs and fats
+    const carbsCalories = remainingCalories * 0.5;
+    const fatCalories = remainingCalories * 0.5;
+    return {
+      protein: proteinGrams,
+      carbs: carbsCalories / 4, // 4 cal per gram
+      fat: fatCalories / 9, // 9 cal per gram
+    };
+  };
+
+  const getTotalWater = () =>
+    waterEntries.reduce((t, e) => t + (e.amount || 0), 0);
+
+  const addFoodToMeal = async (food, quantity: number) => {
     if (!user) return;
     try {
       await addDoc(collection(db, 'users', user.uid, 'foodEntries'), {
@@ -275,6 +433,118 @@ export default function FoodScreen() {
     ]);
   };
 
+  const removeSavedFood = (foodId: string, foodName: string) => {
+    if (!user) return;
+    Alert.alert('Remove Saved Food', `Remove "${foodName}" from your saved foods?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'users', user.uid, 'foods', foodId));
+          } catch (e) {
+            Alert.alert('Error', 'Failed to remove food');
+          }
+        },
+      },
+    ]);
+  };
+
+  const addWater = async (amount: number) => {
+    if (!user) return;
+    try {
+      await addDoc(collection(db, 'users', user.uid, 'waterEntries'), {
+        amount,
+        dateKey: todayKey,
+        createdAt: serverTimestamp(),
+      });
+      
+      // Update hydration mission progress (1 glass = 250ml)
+      const glasses = amount / 250;
+      if (glasses > 0) {
+        try {
+          const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
+          const snap = await getDoc(missionRef);
+          if (snap.exists()) {
+            const data: any = snap.data();
+            const currentKey = getPeriodKey(data.type || 'daily');
+            
+            // Only update if it's for today's period
+            if (!data.periodKey || data.periodKey === currentKey) {
+              const currentProgress = Number(data.progress ?? 0);
+              const target = Number(data.target ?? 8);
+              const nextProgress = Math.min(currentProgress + glasses, target);
+              
+              await updateDoc(missionRef, {
+                progress: nextProgress,
+                completed: nextProgress >= target,
+                periodKey: currentKey,
+              });
+            }
+          }
+        } catch (missionError) {
+          // Silently fail mission update - water was still added
+          console.log('Failed to update mission:', missionError);
+        }
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Failed to add water');
+    }
+  };
+
+  const removeWaterEntry = (id) => {
+    if (!user) return;
+    Alert.alert('Remove Water', 'Are you sure?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            // Get the entry to know how much water to subtract
+            const entryRef = doc(db, 'users', user.uid, 'waterEntries', id);
+            const entrySnap = await getDoc(entryRef);
+            const amount = entrySnap.exists() ? (entrySnap.data() as any).amount || 0 : 0;
+            
+            // Delete the water entry
+            await deleteDoc(entryRef);
+            
+            // Update hydration mission progress (1 glass = 250ml)
+            const glasses = amount / 250;
+            if (glasses > 0) {
+              try {
+                const missionRef = doc(db, 'users', user.uid, 'missions', 'daily-hydration');
+                const snap = await getDoc(missionRef);
+                if (snap.exists()) {
+                  const data: any = snap.data();
+                  const currentKey = getPeriodKey(data.type || 'daily');
+                  
+                  // Only update if it's for today's period
+                  if (!data.periodKey || data.periodKey === currentKey) {
+                    const currentProgress = Number(data.progress ?? 0);
+                    const nextProgress = Math.max(0, currentProgress - glasses);
+                    const target = Number(data.target ?? 8);
+                    
+                    await updateDoc(missionRef, {
+                      progress: nextProgress,
+                      completed: nextProgress >= target,
+                    });
+                  }
+                }
+              } catch (missionError) {
+                // Silently fail mission update - water was still removed
+                console.log('Failed to update mission:', missionError);
+              }
+            }
+          } catch (e) {
+            Alert.alert('Error', 'Failed to remove water');
+          }
+        },
+      },
+    ]);
+  };
+
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
@@ -286,17 +556,99 @@ export default function FoodScreen() {
       <View style={styles.summaryContainer}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryValue}>{Math.round(getTotalCalories())}</Text>
-          <Text style={styles.summaryLabel}>Calories</Text>
-        </View>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>2000</Text>
-          <Text style={styles.summaryLabel}>Goal</Text>
+          <Text style={styles.summaryLabel}>Eaten</Text>
         </View>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryValue}>
-            {Math.round((getTotalCalories() / 2000) * 100)}%
+            {tdeeGoal ? Math.round(tdeeGoal) : '...'}
           </Text>
-          <Text style={styles.summaryLabel}>Progress</Text>
+          <Text style={styles.summaryLabel}>Goal</Text>
+        </View>
+        <View style={styles.summaryItem}>
+          <Text style={[
+            styles.summaryValue,
+            getRemainingCalories() !== null && getRemainingCalories()! < 0 && styles.summaryValueOver
+          ]}>
+            {getRemainingCalories() !== null ? Math.round(getRemainingCalories()!) : '...'}
+          </Text>
+          <Text style={styles.summaryLabel}>Remaining</Text>
+        </View>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryValue}>
+            {healthLoaded ? Math.round(healthCalories) : '...'}
+          </Text>
+          <Text style={styles.summaryLabel}>Burned</Text>
+        </View>
+      </View>
+
+      {/* Macros Summary */}
+      <View style={styles.macrosContainer}>
+          <Text style={styles.macrosTitle}>Macros</Text>
+          <View style={styles.macrosGrid}>
+            {/* Protein */}
+            <View style={styles.macroItem}>
+              <View style={styles.macroHeader}>
+                <Text style={styles.macroLabel}>Protein</Text>
+                <Text style={styles.macroValue}>
+                  {Math.round(getTotalProtein())}g / {Math.round(getMacroGoals()!.protein)}g
+                </Text>
+              </View>
+              <View style={styles.macroProgressBar}>
+                <View style={[
+                  styles.macroProgressFill,
+                  {
+                    width: `${Math.min(100, (getTotalProtein() / getMacroGoals()!.protein) * 100)}%`,
+                    backgroundColor: '#1b45d7',
+                  }
+                ]} />
+              </View>
+            </View>
+
+            {/* Carbs */}
+            <View style={styles.macroItem}>
+              <View style={styles.macroHeader}>
+                <Text style={styles.macroLabel}>Carbs</Text>
+                <Text style={styles.macroValue}>
+                  {Math.round(getTotalCarbs())}g / {Math.round(getMacroGoals()!.carbs)}g
+                </Text>
+              </View>
+              <View style={styles.macroProgressBar}>
+                <View style={[
+                  styles.macroProgressFill,
+                  {
+                    width: `${Math.min(100, (getTotalCarbs() / getMacroGoals()!.carbs) * 100)}%`,
+                    backgroundColor: '#1b45d7',
+                  }
+                ]} />
+              </View>
+            </View>
+
+            {/* Fat */}
+            <View style={styles.macroItem}>
+              <View style={styles.macroHeader}>
+                <Text style={styles.macroLabel}>Fat</Text>
+                <Text style={styles.macroValue}>
+                  {Math.round(getTotalFat())}g / {Math.round(getMacroGoals()!.fat)}g
+                </Text>
+              </View>
+              <View style={styles.macroProgressBar}>
+                <View style={[
+                  styles.macroProgressFill,
+                  {
+                    width: `${Math.min(100, (getTotalFat() / getMacroGoals()!.fat) * 100)}%`,
+                    backgroundColor: '#1b45d7',
+                  }
+                ]} />
+              </View>
+            </View>
+          </View>
+        </View>
+
+      {/* Water Summary */}
+      <View style={styles.waterSummaryContainer}>
+        <View style={styles.waterSummaryItem}>
+          <Text style={styles.waterSummaryValue}>{Math.round(getTotalWater())}</Text>
+          <Text style={styles.waterSummaryLabel}>Water (ml)</Text>
         </View>
       </View>
 
@@ -334,27 +686,97 @@ export default function FoodScreen() {
           </TouchableOpacity>
         </View>
 
-        {getMealEntries(selectedMeal).map((entry) => (
-          <View key={entry.id} style={styles.foodEntry}>
-            <View style={styles.foodInfo}>
-              <Text style={styles.foodName}>{entry.foodName}</Text>
-              <Text style={styles.foodServing}>
-                {entry.quantity}g • {Math.round(entry.foodCalories * entry.quantity / 100)} cal
-              </Text>
+        {getMealEntries(selectedMeal).map((entry) => {
+          const cal = Math.round(entry.foodCalories * entry.quantity / 100);
+          const pro = Math.round(entry.foodProtein * entry.quantity / 100 * 10) / 10;
+          const carb = Math.round(entry.foodCarbs * entry.quantity / 100 * 10) / 10;
+          const fat = Math.round(entry.foodFat * entry.quantity / 100 * 10) / 10;
+          return (
+            <View key={entry.id} style={styles.foodEntry}>
+              <View style={styles.foodInfo}>
+                <Text style={styles.foodName}>{entry.foodName}</Text>
+                <Text style={styles.foodServing}>
+                  {entry.quantity}g • {cal} cal
+                </Text>
+                <Text style={styles.foodMacros}>
+                  P: {pro}g • C: {carb}g • F: {fat}g
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.removeButton}
+                onPress={() => removeFoodEntry(entry.id)}
+              >
+                <Text style={styles.removeButtonText}>×</Text>
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              style={styles.removeButton}
-              onPress={() => removeFoodEntry(entry.id)}
-            >
-              <Text style={styles.removeButtonText}>×</Text>
-            </TouchableOpacity>
-          </View>
-        ))}
+          );
+        })}
 
         {getMealEntries(selectedMeal).length === 0 && (
           <View style={styles.emptyMeal}>
             <Text style={styles.emptyMealText}>No foods added yet</Text>
             <Text style={styles.emptyMealSubtext}>Tap "Add Food" to get started</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Water Tracker */}
+      <View style={styles.waterContainer}>
+        <View style={styles.waterHeader}>
+          <Text style={styles.waterTitle}>Water</Text>
+          <Text style={styles.waterTotal}>{Math.round(getTotalWater())} ml</Text>
+        </View>
+        
+        {/* Quick add buttons */}
+        <View style={styles.waterButtons}>
+          {[250, 500, 750, 1000].map((amount) => (
+            <TouchableOpacity
+              key={amount}
+              style={styles.waterButton}
+              onPress={() => addWater(amount)}
+            >
+              <Text style={styles.waterButtonText}>+{amount}ml</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Water entries */}
+        {waterEntries.length > 0 && (
+          <View style={styles.waterEntries}>
+            {waterEntries.map((entry) => (
+              <View key={entry.id} style={styles.waterEntry}>
+                <View style={styles.waterInfo}>
+                  <Text style={styles.waterAmount}>{entry.amount} ml</Text>
+                  {entry.createdAt && (
+                    <Text style={styles.waterTime}>
+                      {(() => {
+                        try {
+                          const date = entry.createdAt?.toDate ? entry.createdAt.toDate() : 
+                                       entry.createdAt?.seconds ? new Date(entry.createdAt.seconds * 1000) :
+                                       new Date(entry.createdAt);
+                          return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        } catch {
+                          return '';
+                        }
+                      })()}
+                    </Text>
+                  )}
+                </View>
+                <TouchableOpacity
+                  style={styles.removeButton}
+                  onPress={() => removeWaterEntry(entry.id)}
+                >
+                  <Text style={styles.removeButtonText}>×</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {waterEntries.length === 0 && (
+          <View style={styles.emptyWater}>
+            <Text style={styles.emptyWaterText}>No water logged today</Text>
+            <Text style={styles.emptyWaterSubtext}>Tap a button above to add water</Text>
           </View>
         )}
       </View>
@@ -377,18 +799,6 @@ export default function FoodScreen() {
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
-
-            {searchQuery.trim().length >= 2 && (
-              <View style={{ paddingHorizontal: 20, marginBottom: 6 }}>
-                {isSearching ? (
-                  <Text style={{ color: palette.textSecondary }}>Searching…</Text>
-                ) : searchError ? (
-                  <Text style={{ color: '#ff6b6b' }}>{searchError}</Text>
-                ) : fatResults.length === 0 ? (
-                  <Text style={{ color: palette.textSecondary }}>No results found</Text>
-                ) : null}
-              </View>
-            )}
 
             {/* Autocomplete suggestions (top 6) */}
             {searchQuery.trim().length >= 2 && fatResults.length > 0 && !selectedAddFood && (
@@ -441,19 +851,26 @@ export default function FoodScreen() {
                 </View>
               ) : (
                 filteredFoods.map((food) => (
-                  <TouchableOpacity
-                    key={food.id}
-                    style={styles.foodItem}
-                    onPress={() => onSelectLocalFood(food)}
-                  >
-                    <View style={styles.foodItemInfo}>
-                      <Text style={styles.foodItemName}>{food.name}</Text>
-                      <Text style={styles.foodItemDetails}>
-                        {food.calories} cal • {food.protein}g protein • {food.serving}
-                      </Text>
-                    </View>
-                    <Text style={styles.addIcon}>+</Text>
-                  </TouchableOpacity>
+                  <View key={food.id} style={styles.foodItemContainer}>
+                    <TouchableOpacity
+                      style={styles.foodItem}
+                      onPress={() => onSelectLocalFood(food)}
+                    >
+                      <View style={styles.foodItemInfo}>
+                        <Text style={styles.foodItemName}>{food.name}</Text>
+                        <Text style={styles.foodItemDetails}>
+                          {food.calories} cal • {food.protein}g protein • {food.serving}
+                        </Text>
+                      </View>
+                      <Text style={styles.addIcon}>+</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.removeSavedFoodButton}
+                      onPress={() => removeSavedFood(food.id, food.name)}
+                    >
+                      <Text style={styles.removeSavedFoodText}>×</Text>
+                    </TouchableOpacity>
+                  </View>
                 ))
               )}
             </ScrollView>
@@ -580,15 +997,90 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: palette.surface,
     marginHorizontal: 20,
-    marginTop: -10,
+    // Positive margin so the calorie summary card sits below the header
+    // instead of overlapping it or other containers.
+    marginTop: 16,
+    borderRadius: 12,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: palette.border,
+    flexWrap: 'wrap',
+  },
+  summaryItem: { flex: 1, alignItems: 'center', minWidth: '25%', marginBottom: 8 },
+  summaryValue: { fontSize: 20, fontWeight: 'bold', color: palette.textPrimary },
+  summaryValueOver: { color: '#ff6b6b' },
+  summaryLabel: { fontSize: 12, color: palette.textSecondary },
+  macrosContainer: {
+    backgroundColor: palette.surface,
+    marginHorizontal: 20,
+    marginTop: 12,
     borderRadius: 12,
     padding: 20,
     borderWidth: 1,
     borderColor: palette.border,
   },
-  summaryItem: { flex: 1, alignItems: 'center' },
-  summaryValue: { fontSize: 20, fontWeight: 'bold', color: palette.textPrimary },
-  summaryLabel: { fontSize: 12, color: palette.textSecondary },
+  macrosTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: palette.textPrimary,
+    marginBottom: 16,
+  },
+  macrosGrid: {
+    gap: 16,
+  },
+  macroItem: {
+    marginBottom: 4,
+  },
+  macroHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  macroLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: palette.textPrimary,
+  },
+  macroValue: {
+    fontSize: 14,
+    color: palette.textSecondary,
+  },
+  macroProgressBar: {
+    height: 10,
+    backgroundColor: '#0a1543', // Darker background for better contrast
+    borderRadius: 5,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  macroProgressFill: {
+    height: 10,
+    borderRadius: 5,
+  },
+  waterSummaryContainer: {
+    flexDirection: 'row',
+    backgroundColor: palette.surface,
+    marginHorizontal: 20,
+    marginTop: 12,
+    borderRadius: 12,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  waterSummaryItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  waterSummaryValue: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: palette.textPrimary,
+  },
+  waterSummaryLabel: {
+    fontSize: 12,
+    color: palette.textSecondary,
+  },
   mealTabs: { padding: 20, paddingTop: 10 },
   mealTab: {
     backgroundColor: palette.surface,
@@ -619,7 +1111,8 @@ const styles = StyleSheet.create({
   },
   foodInfo: { flex: 1 },
   foodName: { fontSize: 16, fontWeight: '600', color: palette.textPrimary },
-  foodServing: { fontSize: 14, color: palette.textSecondary },
+  foodServing: { fontSize: 14, color: palette.textSecondary, marginTop: 2 },
+  foodMacros: { fontSize: 12, color: palette.textSecondary, marginTop: 2 },
   removeButton: {
     backgroundColor: '#ff6b6b',
     borderRadius: 15,
@@ -686,18 +1179,37 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   foodList: { maxHeight: 300 },
+  foodItemContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: palette.border,
+  },
   foodItem: {
+    flex: 1,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
   },
   foodItemInfo: { flex: 1 },
   foodItemName: { color: palette.textPrimary, fontSize: 16, fontWeight: '600' },
   foodItemDetails: { color: palette.textSecondary, fontSize: 14 },
   addIcon: { fontSize: 24, color: palette.primary, fontWeight: 'bold' },
+  removeSavedFoodButton: {
+    backgroundColor: '#ff6b6b',
+    borderRadius: 15,
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  removeSavedFoodText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
   quantityContainer: {
     borderTopWidth: 1,
     borderTopColor: palette.border,
@@ -778,4 +1290,88 @@ const styles = StyleSheet.create({
   unitChipText: { color: palette.textSecondary },
   unitChipTextSelected: { color: palette.textPrimary, fontWeight: '700' },
   unitChipTextDisabled: { color: palette.textSecondary },
+  waterContainer: {
+    padding: 20,
+    paddingTop: 0,
+  },
+  waterHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  waterTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: palette.textPrimary,
+  },
+  waterTotal: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: palette.primary,
+  },
+  waterButtons: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    gap: 8,
+  },
+  waterButton: {
+    flex: 1,
+    backgroundColor: palette.primary,
+    borderRadius: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  waterButtonText: {
+    color: palette.textPrimary,
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  waterEntries: {
+    marginTop: 8,
+  },
+  waterEntry: {
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  waterInfo: {
+    flex: 1,
+  },
+  waterAmount: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: palette.textPrimary,
+  },
+  waterTime: {
+    fontSize: 14,
+    color: palette.textSecondary,
+    marginTop: 4,
+  },
+  emptyWater: {
+    alignItems: 'center',
+    padding: 40,
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  emptyWaterText: {
+    color: palette.textSecondary,
+    fontSize: 16,
+    marginBottom: 4,
+  },
+  emptyWaterSubtext: {
+    color: palette.textSecondary,
+    fontSize: 14,
+  },
 });
