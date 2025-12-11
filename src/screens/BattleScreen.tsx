@@ -9,7 +9,7 @@ import {
   Dimensions,
   Alert,
 } from 'react-native';
-import { doc, onSnapshot, runTransaction } from 'firebase/firestore';
+import { useNavigation } from '@react-navigation/native';
 import {
   collection,
   doc,
@@ -20,18 +20,23 @@ import {
   where,
   addDoc,
   updateDoc,
+  deleteDoc,
   serverTimestamp,
+  runTransaction,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { sendNotification } from '../services/Notifications';
+import { regenerateEnergy, initializeEnergy, consumeEnergy } from '../services/Energy';
 
 const { width } = Dimensions.get('window');
 
 export default function BattleScreen() {
   const { user } = useAuth();
+  const navigation = useNavigation();
   const [level, setLevel] = useState(1);
   const [xp, setXp] = useState(0);
+  const [xpToNext, setXpToNext] = useState(1000);
   const [wins, setWins] = useState(0);
   const [losses, setLosses] = useState(0);
   const [userProfile, setUserProfile] = useState<any | null>(null);
@@ -47,123 +52,27 @@ export default function BattleScreen() {
     hp: 0,
   });
   const [activeOpponentIds, setActiveOpponentIds] = useState<string[]>([]);
+  const [allInventoryItems, setAllInventoryItems] = useState<any[]>([]);
 
   //added energy state so we can show latest value (optional, but useful)
   const [energy, setEnergy] = useState<number>(0);
   const [maxEnergy, setMaxEnergy] = useState<number>(25);
 
-  const LEVEL_TABLE = useMemo(
-    () => [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500],
-    [],
-  );
+  // Calculate progress percentage matching HUD logic
+  const progress = useMemo(() => {
+    if (!xpToNext || xpToNext <= 0) return 0;
+    const p = Math.max(0, Math.min(1, xp / xpToNext));
+    return p;
+  }, [xp, xpToNext]);
 
-  const nextThreshold =
-    LEVEL_TABLE[Math.min(level, LEVEL_TABLE.length - 1)] ??
-    LEVEL_TABLE[LEVEL_TABLE.length - 1] +
-      (level - (LEVEL_TABLE.length - 1)) * 1000;
-  const prevThreshold =
-    LEVEL_TABLE[Math.min(level - 1, LEVEL_TABLE.length - 1)] ?? 0;
-  const xpInLevel = Math.max(0, xp - prevThreshold);
-  const xpToLevel = Math.max(1, nextThreshold - prevThreshold);
-  const xpPct = Math.min(
-    100,
-    Math.max(0, Math.round((xpInLevel / xpToLevel) * 100))
-  );
 
-  const difficulties = ['all', 'easy', 'medium', 'hard', 'extreme'];
-  const types = ['all', 'solo', 'multiplayer', 'boss'];
-
-  const challenges: BattleChallenge[] = [
-    {
-      id: '1',
-      title: 'Daily Cardio Challenge',
-      description: 'Complete 30 minutes of cardio exercise',
-      difficulty: 'easy',
-      duration: '30 min',
-      reward: '100 XP + Energy Drink',
-      participants: 1247,
-      type: 'solo',
-    },
-    {
-      id: '2',
-      title: 'Squat Master',
-      description: 'Complete 100 squats in one session',
-      difficulty: 'medium',
-      duration: '45 min',
-      reward: '250 XP + Protein Shake',
-      participants: 892,
-      type: 'solo',
-    },
-    {
-      id: '3',
-      title: 'Team Workout Battle',
-      description: 'Compete with friends in a group workout',
-      difficulty: 'medium',
-      duration: '60 min',
-      reward: '500 XP + Team Badge',
-      participants: 156,
-      type: 'multiplayer',
-    },
-    {
-      id: '4',
-      title: 'Iron Dragon Boss',
-      description: 'Defeat the legendary Iron Dragon workout',
-      difficulty: 'extreme',
-      duration: '90 min',
-      reward: '1000 XP + Legendary Equipment',
-      participants: 23,
-      type: 'boss',
-    },
-    {
-      id: '5',
-      title: 'Marathon Challenge',
-      description: 'Run 10km without stopping',
-      difficulty: 'hard',
-      duration: '60 min',
-      reward: '750 XP + Marathon Badge',
-      participants: 67,
-      type: 'solo',
-    },
-  ];
-
-  const getDifficultyColor = (difficulty: string) => {
-    switch (difficulty) {
-      case 'easy':
-        return '#1b45d7';
-      case 'medium':
-        return '#021fa0';
-      case 'hard':
-        return '#132a73';
-      case 'extreme':
-        return '#19327f';
-      default:
-        return '#b0c4ff';
-    }
-  };
-
-  // Energy cost per challenge based on difficulty
-  const getEnergyCost = (difficulty: BattleChallenge['difficulty']) => {
-    switch (difficulty) {
-      case 'easy':
-        return 5;
-      case 'medium':
-        return 10;
-      case 'hard':
-        return 15;
-      case 'extreme':
-        return 20;
-      default:
-        return 5;
-    }
-  };
-
-  const filteredChallenges = challenges.filter((challenge) => {
-    const matchesDifficulty =
-      selectedDifficulty === 'all' || challenge.difficulty === selectedDifficulty;
-    const matchesType =
-      selectedType === 'all' || challenge.type === selectedType;
-    return matchesDifficulty && matchesType;
-  });
+  // Quest buff/penalty from daily quest system
+  const questBuffMultiplier =
+    typeof userProfile?.questBuffMultiplier === 'number'
+      ? userProfile.questBuffMultiplier
+      : 1;
+  const hasQuestBuff = questBuffMultiplier !== 1;
+  const questBuffPercent = Math.round((questBuffMultiplier - 1) * 100);
 
   // Subscribe to this user's profile and core stats
   useEffect(() => {
@@ -180,12 +89,23 @@ export default function BattleScreen() {
       return;
     }
 
+    // Initialize energy for new users
+    initializeEnergy(user.uid);
+
+    // Regenerate energy on mount
+    regenerateEnergy(user.uid);
+
     const userRef = doc(db, 'users', user.uid);
     const unsubscribe = onSnapshot(userRef, (snap) => {
       const data: any = snap.data() || {};
       setUserProfile(data);
-      setLevel(Number(data.level ?? 1));
-      setXp(Number(data.xp ?? 0));
+      const lvl = Number(data.level ?? 1);
+      const curXp = Number(data.xp ?? 0);
+      const next = Number(data.xpToNext ?? Math.max(100, lvl * 1000));
+      
+      setLevel(lvl);
+      setXp(curXp);
+      setXpToNext(next);
       setWins(Number(data.wins ?? 0));
       setLosses(Number(data.losses ?? 0));
 
@@ -194,119 +114,101 @@ export default function BattleScreen() {
       setMaxEnergy(Number(data.maxEnergy ?? 25));
     });
 
-    return unsubscribe;
+    // Regenerate energy every 10 minutes
+    const energyInterval = setInterval(() => {
+      regenerateEnergy(user.uid);
+    }, 10 * 60 * 1000); // 10 minutes
+
+    return () => {
+      unsubscribe();
+      clearInterval(energyInterval);
+    };
   }, [user]);
 
-  //actually consume energy and then navigate
-  const consumeEnergyAndStart = async (challenge: BattleChallenge) => {
-    if (!user) return;
 
-    try {
-      await runTransaction(db, async (tx) => {
-        const ref = doc(db, 'users', user.uid);
-        const snap = await tx.get(ref);
-        if (!snap.exists()) throw new Error('User data not found');
-
-        const data: any = snap.data() || {};
-        const currentEnergy = Number(data.energy ?? 0);
-        const cost = getEnergyCost(challenge.difficulty);
-
-        if (currentEnergy < cost) {
-          throw new Error(
-            `Not enough energy. Required: ${cost}, you have: ${currentEnergy}.`
-          );
-        }
-
-        tx.update(ref, {
-          energy: currentEnergy - cost,
-        });
-      });
-
-      // If transaction succeeds, go to Workouts screen with this challenge
-      navigation.navigate('Workouts', { challenge });
-    } catch (err: any) {
-      Alert.alert(
-        'Cannot start battle',
-        err?.message || 'You do not have enough energy to start this battle.'
-      );
-    }
-  };
-
-  const startChallenge = (challenge: BattleChallenge) => {
-    const cost = getEnergyCost(challenge.difficulty);
-
-    Alert.alert(
-      'Start Challenge',
-      `Are you ready to start "${challenge.title}"?\n\nDuration: ${challenge.duration}\nReward: ${challenge.reward}\nEnergy Cost: ${cost}`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Start Battle!',
-          onPress: () => {
-            // run transaction to consume energy
-            consumeEnergyAndStart(challenge);
-  // Load equipped inventory and show how much it buffs the player
+  // Load equipped inventory and show how much it buffs the player (real-time updates)
   useEffect(() => {
     if (!user) {
       setEquippedItems([]);
       setEquipBonus({ strength: 0, stamina: 0, endurance: 0, agility: 0, hp: 0 });
+      setAllInventoryItems([]);
       return;
     }
-    (async () => {
+
+    const invRef = collection(db, 'users', user.uid, 'inventory');
+    const unsubscribe = onSnapshot(invRef, (snapshot) => {
       try {
-        const snap = await getDocs(collection(db, 'users', user.uid, 'inventory'));
         const items: any[] = [];
+        const allItems: any[] = [];
         let bonus = { strength: 0, stamina: 0, endurance: 0, agility: 0, hp: 0 };
 
-        snap.forEach((docSnap) => {
+        snapshot.forEach((docSnap) => {
           const d: any = docSnap.data() || {};
+          const itemData = { id: docSnap.id, ...d };
+          allItems.push(itemData);
+          
+          // Only process equipped items
           if (!d.equipped) return;
-          const name = (d.name || '').toLowerCase();
-          items.push({ id: docSnap.id, ...d });
+          
+          // Only include items with quantity > 0
+          const quantity = Number(d.quantity ?? 1);
+          if (quantity <= 0) return;
+          
+          items.push(itemData);
+          const name = (d.name || '').toLowerCase().trim();
 
-          if (name.includes('swift boots')) {
+          // Item bonuses - using normalized lowercase matching for all items
+          // Equipment items
+          if (name === 'swift boots' || name.includes('swift boots')) {
             bonus.agility += 3;
             bonus.stamina += 2;
-          } else if (name.includes('training gloves')) {
+          } else if (name === 'training gloves' || name.includes('training gloves')) {
             bonus.strength += 4;
-          } else if (name.includes('steel sword')) {
-            bonus.strength += 5;
-          } else if (name.includes('quickstrike dagger')) {
+          } else if (name === 'quickstrike dagger' || name.includes('quickstrike dagger')) {
             bonus.agility += 4;
             bonus.strength += 1;
-          } else if (name.includes('endurance band')) {
+          } else if (name === 'endurance band' || name.includes('endurance band')) {
             bonus.endurance += 4;
             bonus.stamina += 2;
-          } else if (name.includes('hydration pack')) {
+          } else if (name === 'hydration pack' || name.includes('hydration pack')) {
             bonus.hp += 15;
             bonus.endurance += 1;
-          } else if (name.includes('power amulet')) {
-            bonus.strength += 2;
-            bonus.stamina += 2;
-          } else if (name.includes('streak emblem')) {
+          } else if (name === 'steel sword' || name.includes('steel sword')) {
+            bonus.strength += 5;
+          } 
+          // Special items
+          else if (name === 'streak emblem' || name.includes('streak emblem')) {
             bonus.strength += 1;
             bonus.stamina += 1;
             bonus.endurance += 1;
             bonus.agility += 1;
-          } else if (name.includes('resolution relic')) {
+          } else if (name === 'resolution relic' || name.includes('resolution relic')) {
             bonus.strength += 3;
             bonus.stamina += 3;
             bonus.endurance += 3;
             bonus.agility += 3;
             bonus.hp += 25;
-          } else if (name.includes('battle charm')) {
+          } else if (name === 'battle charm' || name.includes('battle charm')) {
             bonus.strength += 2;
             bonus.agility += 2;
+          } else if (name === 'power amulet' || name.includes('power amulet')) {
+            bonus.strength += 2;
+            bonus.stamina += 2;
           }
         });
 
         setEquippedItems(items);
         setEquipBonus(bonus);
-      } catch {
+        setAllInventoryItems(allItems);
+      } catch (error) {
+        console.warn('Failed to load equipped items:', error);
         setEquippedItems([]);
         setEquipBonus({ strength: 0, stamina: 0, endurance: 0, agility: 0, hp: 0 });
+        setAllInventoryItems([]);
       }
-    })();
+    });
+
+    return () => unsubscribe();
   }, [user]);
 
   // Load other users as potential opponents
@@ -514,6 +416,34 @@ export default function BattleScreen() {
       );
       return;
     }
+
+    // Check if user has any items in inventory and remind them to equip
+    const hasItems = allInventoryItems.length > 0;
+    const hasEquippedItems = equippedItems.length > 0;
+    
+    if (hasItems && !hasEquippedItems) {
+      Alert.alert(
+        'Equip Items Before Battle! ⚔️',
+        `You have ${allInventoryItems.length} item${allInventoryItems.length > 1 ? 's' : ''} in your inventory. Equipping items will boost your battle stats!\n\nWould you like to go to your inventory to equip items?`,
+        [
+          { text: 'Start Battle Anyway', onPress: () => proceedWithBattle(opponent) },
+          {
+            text: 'Go to Inventory',
+            onPress: () => {
+              (navigation as any).navigate('Inventory');
+            },
+            style: 'default',
+          },
+        ],
+      );
+      return;
+    }
+
+    proceedWithBattle(opponent);
+  };
+
+  const proceedWithBattle = async (opponent: any) => {
+    if (!user || !userProfile) return;
     setLoadingBattle(true);
     try {
       const baseMyStats = deriveBattleStats(userProfile);
@@ -602,11 +532,90 @@ export default function BattleScreen() {
     currentBattle.turnUid === user.uid &&
     currentBattle.status === 'active';
 
+  // Check if user has a weapon equipped (sword or dagger)
+  const hasWeapon = () => {
+    return equippedItems.some((item) => {
+      const name = (item.name || '').toLowerCase();
+      return name.includes('sword') || name.includes('dagger');
+    });
+  };
+
+  // Remove consumable item from inventory when used in battle
+  const removeConsumableItem = async (itemId: string, quantity: number) => {
+    if (!user) return;
+    try {
+      const itemRef = doc(db, 'users', user.uid, 'inventory', itemId);
+      if (quantity > 1) {
+        // Decrement quantity if more than 1
+        await updateDoc(itemRef, {
+          quantity: quantity - 1,
+        });
+      } else {
+        // Remove item completely if quantity is 1
+        await deleteDoc(itemRef);
+      }
+    } catch (error) {
+      console.warn('Failed to remove consumable item:', error);
+    }
+  };
+
+  // Consume equipped item quantity when used in battle
+  const consumeEquippedItem = async (itemId: string, currentQuantity: number) => {
+    if (!user) return;
+    try {
+      const itemRef = doc(db, 'users', user.uid, 'inventory', itemId);
+      if (currentQuantity > 1) {
+        // Decrement quantity
+        await updateDoc(itemRef, {
+          quantity: currentQuantity - 1,
+        });
+      } else {
+        // Remove item if quantity reaches 0, but unequip it first
+        await updateDoc(itemRef, {
+          quantity: 0,
+          equipped: false,
+        });
+        // Optionally delete the item completely
+        // await deleteDoc(itemRef);
+      }
+    } catch (error) {
+      console.warn('Failed to consume equipped item:', error);
+    }
+  };
+
   // Perform a turn: attack or defend
   const performTurn = async (action: 'attack' | 'defend') => {
     if (!user || !currentBattle || !isMyTurn) return;
     const { me, opp, oppUid } = getMyAndOpponent();
     if (!me || !opp || !oppUid) return;
+
+    // Determine energy cost based on action and weapon
+    let energyCost = 0;
+    if (action === 'attack') {
+      energyCost = hasWeapon() ? 5 : 3;
+    } else {
+      energyCost = 0; // defend - free action
+    }
+
+    // Consume energy before performing action (only if cost > 0)
+    if (energyCost > 0) {
+      const hasEnoughEnergy = await consumeEnergy(user.uid, energyCost);
+      if (!hasEnoughEnergy) {
+        Alert.alert(
+          'Not Enough Energy',
+          `You need ${energyCost} energy to attack. Your energy will regenerate over time.`
+        );
+        return;
+      }
+    }
+
+    // Consume equipped items when used in battle
+    // All equipped items (equipment and consumables) consume 1 quantity per battle action
+    for (const item of equippedItems) {
+      if (item.quantity && item.quantity > 0) {
+        await consumeEquippedItem(item.id, item.quantity);
+      }
+    }
 
     const battleRef = doc(db, 'battles', currentBattle.id);
 
@@ -649,17 +658,70 @@ export default function BattleScreen() {
             xp: currentXp + 150,
             battleWins: currentWins + 1,
           });
+          
+          // Update weekly-battle-arena mission progress
+          try {
+            const today = new Date();
+            const getWeekKey = (d: Date) => {
+              const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+              const dayNum = date.getUTCDay() || 7;
+              date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+              const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+              const weekNo = Math.ceil(
+                (((date as any) - (yearStart as any)) / 86400000 + 1) / 7
+              );
+              return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+            };
+            const weekKey = getWeekKey(today);
+            const battleArenaRef = doc(db, 'users', user.uid, 'missions', 'weekly-battle-arena');
+            const battleArenaSnap = await getDoc(battleArenaRef);
+            if (battleArenaSnap.exists()) {
+              const battleData: any = battleArenaSnap.data();
+              const periodKey = battleData.periodKey || weekKey;
+              if (periodKey === weekKey) {
+                const currentProgress = Number(battleData.progress ?? 0);
+                const target = Number(battleData.target ?? 3);
+                await updateDoc(battleArenaRef, {
+                  progress: Math.min(target, currentProgress + 1),
+                  completed: Math.min(target, currentProgress + 1) >= target,
+                });
+              }
+            }
+          } catch (missionError) {
+            console.warn('Failed to update battle arena mission:', missionError);
+          }
 
+          // Check if Battle Charm already exists and stack it
           const invRef = collection(db, 'users', user.uid, 'inventory');
-          await addDoc(invRef, {
-            name: 'Battle Charm',
-            category: 'special',
-            rarity: 'rare',
-            quantity: 1,
-            description: 'A rare charm earned from victory in the arena.',
-            equipped: false,
-            createdAt: serverTimestamp(),
-          });
+          const existingCharm = await getDocs(
+            query(
+              invRef,
+              where('name', '==', 'Battle Charm'),
+              where('category', '==', 'special'),
+              where('rarity', '==', 'rare'),
+              where('equipped', '==', false)
+            )
+          );
+
+          if (!existingCharm.empty) {
+            // Stack existing charm
+            const existingDoc = existingCharm.docs[0];
+            const currentQuantity = Number(existingDoc.data().quantity ?? 1);
+            await updateDoc(doc(db, 'users', user.uid, 'inventory', existingDoc.id), {
+              quantity: currentQuantity + 1,
+            });
+          } else {
+            // Create new charm
+            await addDoc(invRef, {
+              name: 'Battle Charm',
+              category: 'special',
+              rarity: 'rare',
+              quantity: 1,
+              description: 'A rare charm earned from victory in the arena.',
+              equipped: false,
+              createdAt: serverTimestamp(),
+            });
+          }
         } catch {
           // ignore reward errors
         }
@@ -831,12 +893,12 @@ export default function BattleScreen() {
       {/* XP Progress */}
       <View style={{ paddingHorizontal: 20, marginTop: 12, marginBottom: 8 }}>
         <Text style={{ color: '#b0c4ff', marginBottom: 6 }}>
-          Progress to next level ({xpInLevel}/{xpToLevel})
+          Progress to next level ({xp} / {xpToNext})
         </Text>
         <View style={{ backgroundColor: '#19327f', height: 10, borderRadius: 6 }}>
           <View
             style={{
-              width: `${xpPct}%`,
+              width: `${Math.round(progress * 100)}%`,
               height: 10,
               backgroundColor: '#1b45d7',
               borderRadius: 6,
@@ -845,70 +907,6 @@ export default function BattleScreen() {
         </View>
       </View>
 
-      {/* Filters */}
-      <View style={styles.filtersContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filterRow}
-        >
-          {difficulties.map((difficulty) => (
-            <TouchableOpacity
-              key={difficulty}
-              style={[
-                styles.filterButton,
-                selectedDifficulty === difficulty && styles.filterButtonSelected,
-              ]}
-              onPress={() => setSelectedDifficulty(difficulty)}
-            >
-              <Text
-                style={[
-                  styles.filterButtonText,
-                  selectedDifficulty === difficulty &&
-                    styles.filterButtonTextSelected,
-                ]}
-              >
-                {difficulty.charAt(0).toUpperCase() + difficulty.slice(1)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filterRow}
-        >
-          {types.map((type) => (
-            <TouchableOpacity
-              key={type}
-              style={[
-                styles.filterButton,
-                selectedType === type && styles.filterButtonSelected,
-              ]}
-              onPress={() => setSelectedType(type)}
-            >
-              <Text
-                style={[
-                  styles.filterButtonText,
-                  selectedType === type && styles.filterButtonTextSelected,
-                ]}
-              >
-                {type.charAt(0).toUpperCase() + type.slice(1)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* Challenges List */}
-      <View style={styles.challengesContainer}>
-        <Text style={styles.sectionTitle}>Available Challenges</Text>
-        {filteredChallenges.map((challenge) => (
-          <TouchableOpacity
-            key={challenge.id}
-            style={styles.challengeCard}
-            onPress={() => startChallenge(challenge)}
       {/* Daily Quest Buff / Penalty */}
       {hasQuestBuff && (
         <View style={styles.questBuffContainer}>
@@ -946,26 +944,14 @@ export default function BattleScreen() {
                 </Text>
               </Text>
             </View>
-
-            <Text style={styles.challengeDescription}>
-              {challenge.description}
-            </Text>
-
-            <View style={styles.challengeInfo}>
-              <View style={styles.infoItem}>
-                <Text style={styles.infoIcon}>⏱️</Text>
-                <Text style={styles.infoText}>{challenge.duration}</Text>
-              </View>
-              <View style={styles.infoItem}>
-                <Text style={styles.infoIcon}>👥</Text>
-                <Text style={styles.infoText}>{challenge.participants}</Text>
-              </View>
-              <View style={styles.infoItem}>
-                <Text style={styles.infoIcon}>🏆</Text>
-                <Text style={styles.infoText}>{challenge.type}</Text>
             {equippedItems.map((item) => (
               <View key={item.id} style={styles.gearItemRow}>
-                <Text style={styles.gearItemName}>{item.name}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.gearItemName}>{item.name}</Text>
+                  {item.quantity > 1 && (
+                    <Text style={styles.gearItemQuantity}>Quantity: {item.quantity}</Text>
+                  )}
+                </View>
                 {item.rarity && (
                   <Text style={styles.gearItemRarity}>
                     {String(item.rarity).toUpperCase()}
@@ -977,17 +963,6 @@ export default function BattleScreen() {
         )}
       </View>
 
-            <View style={styles.rewardContainer}>
-              <Text style={styles.rewardText}>
-                Reward: {challenge.reward}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.startButton}
-              onPress={() => startChallenge(challenge)}
-            >
-              <Text style={styles.startButtonText}>Start Battle</Text>
       {/* Current Battle */}
       <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
         {renderBattleStatus()}
@@ -1058,9 +1033,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#19327f',
   },
-  statItem: { flex: 1, alignItems: 'center' },
-  statValue: { fontSize: 20, fontWeight: 'bold', color: '#ffffff', marginBottom: 4 },
-  statLabel: { fontSize: 12, color: '#b0c4ff' },
+  statItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  statValue: { fontSize: 20, fontWeight: 'bold', color: '#ffffff', marginBottom: 4, textAlign: 'center' },
+  statLabel: { fontSize: 12, color: '#b0c4ff', textAlign: 'center' },
   questBuffContainer: {
     paddingHorizontal: 20,
     marginBottom: 4,
@@ -1082,17 +1057,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#19327f',
   },
-  filterButtonSelected: { backgroundColor: '#1b45d7', borderColor: '#1b45d7' },
-  filterButtonText: { fontSize: 14, fontWeight: '500', color: '#b0c4ff' },
-  filterButtonTextSelected: { color: '#ffffff' },
-  challengesContainer: { padding: 20, paddingTop: 0 },
   sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: '#ffffff',
     marginBottom: 16,
   },
-  challengeCard: {
   noBattleTitle: { fontSize: 18, fontWeight: 'bold', color: '#ffffff', marginBottom: 4 },
   noBattleText: { fontSize: 14, color: '#b0c4ff' },
   battleCard: {
@@ -1129,19 +1099,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginHorizontal: 8,
   },
-  challengeTitle: { fontSize: 18, fontWeight: 'bold', color: '#ffffff', flex: 1 },
-  difficultyBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
-  difficultyText: { fontSize: 10, fontWeight: 'bold', color: '#ffffff' },
-  challengeDescription: { fontSize: 14, color: '#b0c4ff', marginBottom: 12 },
-  challengeInfo: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 12,
-  },
-  infoItem: { flexDirection: 'row', alignItems: 'center' },
-  infoIcon: { fontSize: 16, marginRight: 4 },
-  infoText: { fontSize: 12, color: '#b0c4ff' },
-  rewardContainer: {
   vsText: { color: '#ffffff', fontWeight: 'bold' },
   logBox: {
     marginTop: 8,
@@ -1180,7 +1137,6 @@ const styles = StyleSheet.create({
   },
   actionButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 14 },
   opponentList: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 30 },
-  sectionTitle: { fontSize: 20, fontWeight: 'bold', color: '#ffffff', marginBottom: 12 },
   emptyText: { fontSize: 14, color: '#b0c4ff' },
   opponentCard: {
     flexDirection: 'row',
@@ -1231,6 +1187,12 @@ const styles = StyleSheet.create({
   gearItemName: {
     fontSize: 13,
     color: '#ffffff',
+  },
+  gearItemQuantity: {
+    fontSize: 12,
+    color: '#1b45d7',
+    fontWeight: '600',
+    marginTop: 2,
   },
   gearItemRarity: {
     fontSize: 11,

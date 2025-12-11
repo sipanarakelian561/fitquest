@@ -64,11 +64,17 @@ function MainTabNavigator() {
             borderTopColor: palette.border,
             paddingBottom: 5,
             paddingTop: 5,
-            height: 60,
+            height: 65,
           },
+          tabBarAllowFontScaling: false,
           tabBarLabelStyle: {
             fontSize: 12,
             fontWeight: '500',
+            numberOfLines: 1,
+            flexShrink: 0,
+          },
+          tabBarItemStyle: {
+            paddingVertical: 4,
           },
           headerShown: false,
         })}
@@ -76,32 +82,50 @@ function MainTabNavigator() {
         <Tab.Screen
           name="Home"
           component={HomeScreen}
-          options={{ tabBarLabel: 'Home' }}
+          options={{ 
+            tabBarLabel: 'Home',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
         <Tab.Screen
           name="Workouts"
           component={WorkoutsScreen}
-          options={{ tabBarLabel: 'Workouts' }}
+          options={{ 
+            tabBarLabel: 'Workouts',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
         <Tab.Screen
           name="Food"
           component={FoodScreen}
-          options={{ tabBarLabel: 'Food' }}
+          options={{ 
+            tabBarLabel: 'Food',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
         <Tab.Screen
           name="Missions"
           component={MissionsScreen}
-          options={{ tabBarLabel: 'Missions' }}
+          options={{ 
+            tabBarLabel: 'Missions',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
         <Tab.Screen
           name="Battle"
           component={BattleScreen}
-          options={{ tabBarLabel: 'Battle' }}
+          options={{ 
+            tabBarLabel: 'Battle',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
         <Tab.Screen
           name="Inventory"
           component={InventoryScreen}
-          options={{ tabBarLabel: 'Inventory' }}
+          options={{ 
+            tabBarLabel: 'Inventory',
+            tabBarLabelStyle: { fontSize: 12, fontWeight: '500', numberOfLines: 1 }
+          }}
         />
       </Tab.Navigator>
     </View>

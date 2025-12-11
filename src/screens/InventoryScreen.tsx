@@ -12,6 +12,7 @@ import {
   addDoc,
   collection,
   doc,
+  deleteDoc,
   getDoc,
   onSnapshot,
   serverTimestamp,
@@ -82,13 +83,30 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
   const useItem = async (item: InventoryItem) => {
     if (!user) return;
     try {
+      // Log item use to activity
       await addDoc(collection(db, 'users', user.uid, 'activity'), {
         type: 'item_use',
         title: 'Used Item',
         description: item.name,
         createdAt: serverTimestamp(),
       });
-    } catch {}
+
+      // If item is a consumable, remove it from inventory after use
+      if (item.category === 'consumables') {
+        const itemRef = doc(db, 'users', user.uid, 'inventory', item.id);
+        if (item.quantity > 1) {
+          // Decrement quantity if more than 1
+          await updateDoc(itemRef, {
+            quantity: item.quantity - 1,
+          });
+        } else {
+          // Remove item completely if quantity is 1
+          await deleteDoc(itemRef);
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to use item:', error);
+    }
   };
 
   const getRarityColor = (rarity: string) => {

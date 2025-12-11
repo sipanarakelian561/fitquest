@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "fitquest",
+    "name": "FitQuest",
     "slug": "fitquest",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./src/assets/FitQuestIcon.png",
+    "icon": "./src/assets/FitQuest.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
@@ -39,7 +39,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./src/assets/FitQuestIcon.png",
+        "foregroundImage": "./src/assets/FitQuest.png",
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,

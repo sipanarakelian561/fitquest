@@ -31,8 +31,64 @@ export default function QuestModal({
 }: QuestModalProps) {
   const [timeLeft, setTimeLeft] = useState(0);
   const [distanceKm, setDistanceKm] = useState(0);
-  const [lastResetDateKey, setLastResetDateKey] = useState<string | null>(null);
+  const [lastResetDateKey, setLastResetDateKey] = useState<string | null>(() => {
+    // Initialize with today's date key to prevent immediate reset
+    return new Date().toISOString().slice(0, 10);
+  });
+  const [fitnessGoal, setFitnessGoal] = useState<string>('General Fitness');
   const { user } = useAuth();
+
+  // Load user's fitness goal and quest values from Firebase
+  useEffect(() => {
+    if (!user || !visible) return;
+    (async () => {
+      try {
+        const userRef = doc(db, 'users', user.uid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const data = userSnap.data();
+          setFitnessGoal(data?.fitnessGoal || 'General Fitness');
+          
+          // Check if quests need to be reset (date changed)
+          const todayKey = new Date().toISOString().slice(0, 10);
+          const lastReset = data?.questLastResetAt;
+          const lastResetKey = lastReset ? new Date(lastReset).toISOString().slice(0, 10) : null;
+          
+          // If date has changed, reset quests
+          if (lastResetKey !== todayKey) {
+            const resetQuests = { pushups: '', situps: '', squats: '', run: '' };
+            setQuests(resetQuests);
+            setLastResetDateKey(todayKey);
+            // Clear in Firebase
+            await updateDoc(userRef, {
+              dailyQuests: resetQuests,
+              dailyQuestsCompleted: 0,
+              questLastResetAt: new Date().toISOString(),
+            });
+          } else {
+            // Load saved quest values from Firebase (same day, no reset needed)
+            const savedQuests = data?.dailyQuests;
+            if (savedQuests && typeof savedQuests === 'object') {
+              // Always load quest values from Firebase, even if some are empty
+              setQuests({
+                pushups: savedQuests.pushups || '',
+                situps: savedQuests.situps || '',
+                squats: savedQuests.squats || '',
+                run: savedQuests.run || '',
+              });
+            }
+            
+            // Update lastResetDateKey to prevent immediate reset
+            if (lastResetKey) {
+              setLastResetDateKey(lastResetKey);
+            }
+          }
+        }
+      } catch {
+        // Ignore errors, use default
+      }
+    })();
+  }, [user, visible, setQuests]);
 
   const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
@@ -50,7 +106,7 @@ export default function QuestModal({
 
   // When the modal opens, sync the "run" quest with today's walking/running distance.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !user) return;
 
     let cancelled = false;
 
@@ -64,16 +120,23 @@ export default function QuestModal({
       const dist = Math.max(0, summary.distanceKm || 0);
       setDistanceKm(dist);
 
-      setQuests((prev) => ({
-        ...prev,
-        run: `${dist.toFixed(2)}/${totalGoals.run}`,
-      }));
+      // Update run quest with HealthKit data, but preserve other quest values
+      const goals = getQuestGoals();
+      setQuests((prev) => {
+        const updatedQuests = {
+          ...prev,
+          run: `${dist.toFixed(2)}/${goals.run}`,
+        };
+        // Save to Firebase
+        saveQuestsToFirebase(updatedQuests);
+        return updatedQuests;
+      });
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [visible, setQuests]);
+  }, [visible, user, fitnessGoal]);
 
   useEffect(() => {
     setTimeLeft(secondsUntilMidnight());
@@ -82,10 +145,11 @@ export default function QuestModal({
       const remaining = secondsUntilMidnight();
       setTimeLeft(remaining);
 
-      if (remaining <= 0) {
+      // Check if date has actually changed (only reset when we cross midnight)
+      const todayKey = new Date().toISOString().slice(0, 10);
+      if (lastResetDateKey !== null && lastResetDateKey !== todayKey) {
         // Daily reset logic – apply buff or penalty and reset quests.
-        const todayKey = new Date().toISOString().slice(0, 10);
-        if (lastResetDateKey !== todayKey) {
+        // Only reset if the date has actually changed, not just when timer hits 0
           const parseCount = (value: string, isRun = false) => {
             const raw = (value || '').split('/')[0] || '0';
             const n = isRun ? parseFloat(raw) : parseInt(raw, 10);
@@ -97,15 +161,20 @@ export default function QuestModal({
           const squatsDone = parseCount(quests.squats);
           const runDoneKm = parseCount(quests.run, true);
 
-          const pushupsGoal = 50;
-          const situpsGoal = 50;
-          const squatsGoal = 50;
-          const runGoal = 5;
+          // Get current goals (may vary by fitness type)
+          const currentGoals = getQuestGoals();
+          const pushupsGoal = typeof currentGoals.pushups === 'number' ? currentGoals.pushups : 50;
+          const situpsGoal = typeof currentGoals.situps === 'number' ? currentGoals.situps : 50;
+          const squatsGoal = typeof currentGoals.squats === 'number' ? currentGoals.squats : 50;
+          const runGoalStr = typeof currentGoals.run === 'string' ? currentGoals.run : '5km';
+          const runGoal = parseFloat(runGoalStr.replace(/[^0-9.]/g, '')) || 5;
 
+          // Register max value (50) as completion for numeric goals
+          // If user reaches 50, they've completed regardless of their specific goal
           const completedAll =
-            pushupsDone >= pushupsGoal &&
-            situpsDone >= situpsGoal &&
-            squatsDone >= squatsGoal &&
+            (pushupsDone >= pushupsGoal || pushupsDone >= 50) &&
+            (situpsDone >= situpsGoal || situpsDone >= 50) &&
+            (squatsDone >= squatsGoal || squatsDone >= 50) &&
             runDoneKm >= runGoal;
 
           const questMultiplier = completedAll ? 1.1 : 0.8;
@@ -121,6 +190,8 @@ export default function QuestModal({
                 await updateDoc(userRef, {
                   questBuffMultiplier: questMultiplier,
                   questLastResetAt: new Date().toISOString(),
+                  dailyQuestsCompleted: 0, // Reset at midnight
+                  dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
                 });
                 
                 // Send notification if quest was just completed
@@ -174,40 +245,211 @@ export default function QuestModal({
             })();
           }
 
-          setLastResetDateKey(todayKey);
-          setQuests({ pushups: '', situps: '', squats: '', run: '' });
-          setTimeLeft(secondsUntilMidnight());
+        setLastResetDateKey(todayKey);
+        const resetQuests = { pushups: '', situps: '', squats: '', run: '' };
+        setQuests(resetQuests);
+        setTimeLeft(secondsUntilMidnight());
+        
+        // Clear quests in Firebase on reset
+        if (user) {
+          (async () => {
+            try {
+              const userRef = doc(db, 'users', user.uid);
+              await updateDoc(userRef, {
+                dailyQuests: resetQuests,
+                dailyQuestsCompleted: 0,
+              });
+            } catch {
+              // Ignore errors
+            }
+          })();
         }
       }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [quests, lastResetDateKey, user, fitnessGoal]);
 
-  const totalGoals: Record<string, number | string> = {
-    pushups: 50,
-    situps: 50,
-    squats: 50,
-    run: '5km',
+  // Get quest goals based on fitness type, capped at 50
+  const getQuestGoals = (): Record<string, number | string> => {
+    const goals: Record<string, number | string> = {
+      pushups: 50,
+      situps: 50,
+      squats: 50,
+      run: '5km',
+    };
+
+    // Customize goals based on fitness type
+    switch (fitnessGoal) {
+      case 'Weight Loss':
+        goals.pushups = 40;
+        goals.situps = 40;
+        goals.squats = 50;
+        goals.run = '6km'; // More cardio focus
+        break;
+      case 'Muscle Gain':
+        goals.pushups = 50;
+        goals.situps = 50;
+        goals.squats = 50;
+        goals.run = '3km'; // Less cardio, more strength
+        break;
+      case 'Endurance Training':
+        goals.pushups = 35;
+        goals.situps = 35;
+        goals.squats = 40;
+        goals.run = '7km'; // Heavy cardio focus
+        break;
+      case 'Strength Training':
+        goals.pushups = 50;
+        goals.situps = 50;
+        goals.squats = 50;
+        goals.run = '2km'; // Minimal cardio, max strength
+        break;
+      case 'General Fitness':
+      default:
+        goals.pushups = 50;
+        goals.situps = 50;
+        goals.squats = 50;
+        goals.run = '5km';
+        break;
+    }
+
+    // Cap all numeric goals at 50
+    if (typeof goals.pushups === 'number') goals.pushups = Math.min(50, goals.pushups);
+    if (typeof goals.situps === 'number') goals.situps = Math.min(50, goals.situps);
+    if (typeof goals.squats === 'number') goals.squats = Math.min(50, goals.squats);
+
+    return goals;
+  };
+
+  const totalGoals = getQuestGoals();
+
+  // Save quests to Firebase
+  const saveQuestsToFirebase = async (updatedQuests: { pushups: string; situps: string; squats: string; run: string }) => {
+    if (!user) return;
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await updateDoc(userRef, {
+        dailyQuests: updatedQuests,
+      });
+    } catch {
+      // Ignore errors
+    }
   };
 
   const handleInput = (goal: string, text: string) => {
     const numeric = text.replace(/[^0-9]/g, '');
+    let value = parseInt(numeric || '0', 10);
+    
+    // Cap numeric values at 50
+    if (goal !== 'run' && value > 50) {
+      value = 50;
+    }
+    
     const formatted =
       goal === 'run'
         ? `${numeric || 0}/${totalGoals[goal]}`
-        : `${numeric || 0}/${totalGoals[goal]}`;
-    setQuests((prev) => ({ ...prev, [goal]: formatted }));
+        : `${value}/${totalGoals[goal]}`;
+    const updatedQuests = { ...quests, [goal]: formatted };
+    setQuests(updatedQuests);
+    
+    // Save to Firebase
+    saveQuestsToFirebase(updatedQuests);
   };
 
   // Helper to increment/decrement pushups, situps, squats with small buttons
+  // Check if all quests are completed and apply buff immediately
+  useEffect(() => {
+    if (!user || !visible) return;
+
+    const checkAndApplyQuestCompletion = async () => {
+      const parseCount = (value: string, isRun = false) => {
+        const raw = (value || '').split('/')[0] || '0';
+        const n = isRun ? parseFloat(raw) : parseInt(raw, 10);
+        return Number.isNaN(n) ? 0 : n;
+      };
+
+      const pushupsDone = parseCount(quests.pushups);
+      const situpsDone = parseCount(quests.situps);
+      const squatsDone = parseCount(quests.squats);
+      const runDoneKm = parseCount(quests.run, true);
+
+      const currentGoals = getQuestGoals();
+      const pushupsGoal = typeof currentGoals.pushups === 'number' ? currentGoals.pushups : 50;
+      const situpsGoal = typeof currentGoals.situps === 'number' ? currentGoals.situps : 50;
+      const squatsGoal = typeof currentGoals.squats === 'number' ? currentGoals.squats : 50;
+      const runGoalStr = typeof currentGoals.run === 'string' ? currentGoals.run : '5km';
+      const runGoal = parseFloat(runGoalStr.replace(/[^0-9.]/g, '')) || 5;
+
+      const completedAll =
+        (pushupsDone >= pushupsGoal || pushupsDone >= 50) &&
+        (situpsDone >= situpsGoal || situpsDone >= 50) &&
+        (squatsDone >= squatsGoal || squatsDone >= 50) &&
+        runDoneKm >= runGoal;
+
+      // Calculate how many quests are completed (0-4)
+      let questsCompleted = 0;
+      if (pushupsDone >= pushupsGoal || pushupsDone >= 50) questsCompleted++;
+      if (situpsDone >= situpsGoal || situpsDone >= 50) questsCompleted++;
+      if (squatsDone >= squatsGoal || squatsDone >= 50) questsCompleted++;
+      if (runDoneKm >= runGoal) questsCompleted++;
+
+      if (completedAll) {
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          const userSnap = await getDoc(userRef);
+          const currentMultiplier = userSnap.exists() ? (userSnap.data() as any)?.questBuffMultiplier : 1;
+          
+          // Only update if not already at 1.1 (to avoid unnecessary updates)
+          if (currentMultiplier !== 1.1) {
+            await updateDoc(userRef, {
+              questBuffMultiplier: 1.1,
+              dailyQuestsCompleted: questsCompleted,
+              dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
+            });
+          } else {
+            // Still update the completion count even if multiplier is already set
+            await updateDoc(userRef, {
+              dailyQuestsCompleted: questsCompleted,
+              dailyQuestsTarget: 4,
+            });
+          }
+        } catch {
+          // Ignore errors
+        }
+      } else {
+        // Update completion count even if not all completed
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          await updateDoc(userRef, {
+            dailyQuestsCompleted: questsCompleted,
+            dailyQuestsTarget: 4,
+          });
+        } catch {
+          // Ignore errors
+        }
+      }
+    };
+
+    // Debounce the check to avoid too many updates
+    const timeoutId = setTimeout(() => {
+      checkAndApplyQuestCompletion();
+    }, 500);
+
+    return () => clearTimeout(timeoutId);
+  }, [quests, user, visible, fitnessGoal]);
+
   const adjustCount = (goal: 'pushups' | 'situps' | 'squats', delta: number) => {
     const currentRaw = (quests[goal] || '').split('/')[0] || '0';
     const current = parseInt(currentRaw.replace(/[^0-9]/g, ''), 10);
     const safeCurrent = Number.isNaN(current) ? 0 : current;
-    const next = Math.max(0, safeCurrent + delta);
+    const next = Math.max(0, Math.min(50, safeCurrent + delta)); // Cap at 50
     const formatted = `${next}/${totalGoals[goal]}`;
-    setQuests((prev) => ({ ...prev, [goal]: formatted }));
+    const updatedQuests = { ...quests, [goal]: formatted };
+    setQuests(updatedQuests);
+    
+    // Save to Firebase
+    saveQuestsToFirebase(updatedQuests);
   };
 
   return (

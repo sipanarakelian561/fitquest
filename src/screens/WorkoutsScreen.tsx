@@ -10,7 +10,22 @@ import {
   Alert,
   TextInput,
 } from 'react-native';
-import { doc, getDoc } from 'firebase/firestore';
+import { 
+  doc, 
+  getDoc, 
+  collection, 
+  getDocs, 
+  setDoc,
+  addDoc,
+  updateDoc,
+  runTransaction,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  serverTimestamp,
+  increment as firestoreIncrement
+} from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { Vibration } from 'react-native';
@@ -31,7 +46,10 @@ export default function WorkoutsScreen() {
   const [nextExerciseName, setNextExerciseName] = useState<string | null>(null);
   const [fitnessGoal, setFitnessGoal] = useState<string | null>(null);
   const [userWeightKg, setUserWeightKg] = useState<number | null>(null);
+  const [workoutPlans, setWorkoutPlans] = useState<any[]>([]);
   const timerRef = useRef(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const [activeWorkoutContainerY, setActiveWorkoutContainerY] = useState<number | null>(null);
 
   // Load user's fitness goal and weight to personalize workout ordering and targets
   useEffect(() => {
@@ -55,11 +73,247 @@ export default function WorkoutsScreen() {
     })();
   }, [user]);
 
+  // Scroll to active workout container when workout starts
+  useEffect(() => {
+    if (activeWorkout && activeWorkoutContainerY !== null && scrollViewRef.current) {
+      // Small delay to ensure the container is fully rendered
+      const timeoutId = setTimeout(() => {
+        scrollViewRef.current?.scrollTo({ y: activeWorkoutContainerY - 20, animated: true });
+      }, 150);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [activeWorkout, activeWorkoutContainerY]);
+
+  // Update mission progress based on workout completion
+  const updateMissionProgressFromWorkout = async (uid: string, workout: any) => {
+    if (!workout) return;
+    
+    try {
+      const today = new Date();
+      const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      
+      // Get week key for weekly missions
+      const getWeekKey = (d: Date) => {
+        const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+        const dayNum = date.getUTCDay() || 7;
+        date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+        const weekNo = Math.ceil((((date as any) - (yearStart as any)) / 86400000 + 1) / 7);
+        return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+      };
+      
+      const weekKey = getWeekKey(today);
+      const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+      
+      // Check if workout is cardio (for weekly-cardio mission)
+      const isCardio = workout.category === 'cardio' || 
+                       workout.bestFor?.some((goal: string) => goal.toLowerCase().includes('cardio')) ||
+                       workout.name?.toLowerCase().includes('cardio');
+      
+      // Update daily-morning-workout mission
+      const dailyWorkoutRef = doc(db, 'users', uid, 'missions', 'daily-morning-workout');
+      const dailyWorkoutSnap = await getDoc(dailyWorkoutRef);
+      if (dailyWorkoutSnap.exists()) {
+        const dailyData: any = dailyWorkoutSnap.data();
+        const periodKey = dailyData.periodKey || todayKey;
+        if (periodKey === todayKey) {
+          const currentProgress = Number(dailyData.progress ?? 0);
+          const target = Number(dailyData.target ?? 1);
+          await updateDoc(dailyWorkoutRef, {
+            progress: Math.min(target, currentProgress + 1),
+            completed: Math.min(target, currentProgress + 1) >= target,
+          });
+        }
+      }
+      
+      // Update weekly-cardio mission (if workout is cardio)
+      if (isCardio) {
+        const weeklyCardioRef = doc(db, 'users', uid, 'missions', 'weekly-cardio');
+        const weeklyCardioSnap = await getDoc(weeklyCardioRef);
+        if (weeklyCardioSnap.exists()) {
+          const weeklyData: any = weeklyCardioSnap.data();
+          const periodKey = weeklyData.periodKey || weekKey;
+          if (periodKey === weekKey) {
+            const currentProgress = Number(weeklyData.progress ?? 0);
+            const target = Number(weeklyData.target ?? 5);
+            await updateDoc(weeklyCardioRef, {
+              progress: Math.min(target, currentProgress + 1),
+              completed: Math.min(target, currentProgress + 1) >= target,
+            });
+          }
+        }
+      }
+      
+      // Update daily-agility-drill mission (if workout contains jumping jacks or agility exercises)
+      const workoutNameLower = (workout.name || '').toLowerCase();
+      const workoutDescLower = (workout.description || '').toLowerCase();
+      const hasAgilityExercise = workoutNameLower.includes('jumping jack') || 
+                                 workoutNameLower.includes('agility') ||
+                                 workoutDescLower.includes('jumping jack') ||
+                                 workoutDescLower.includes('agility') ||
+                                 (workout.exercises && workout.exercises.some((ex: any) => 
+                                   (ex.name || '').toLowerCase().includes('jumping jack') ||
+                                   (ex.name || '').toLowerCase().includes('agility')
+                                 ));
+      
+      if (hasAgilityExercise) {
+        const agilityDrillRef = doc(db, 'users', uid, 'missions', 'daily-agility-drill');
+        const agilityDrillSnap = await getDoc(agilityDrillRef);
+        if (agilityDrillSnap.exists()) {
+          const agilityData: any = agilityDrillSnap.data();
+          const periodKey = agilityData.periodKey || todayKey;
+          if (periodKey === todayKey) {
+            // Estimate jumping jacks: assume 1 workout = ~20-30 jumping jacks
+            // Or count actual jumping jacks from exercises if available
+            let jumpingJacksCount = 0;
+            if (workout.exercises) {
+              workout.exercises.forEach((ex: any) => {
+                const exName = (ex.name || '').toLowerCase();
+                if (exName.includes('jumping jack')) {
+                  // Try to extract reps if available
+                  const reps = Number(ex.reps || ex.targetReps || 20);
+                  jumpingJacksCount += reps;
+                }
+              });
+            }
+            // Default to 25 if no specific count found
+            if (jumpingJacksCount === 0) {
+              jumpingJacksCount = 25;
+            }
+            
+            const currentProgress = Number(agilityData.progress ?? 0);
+            const target = Number(agilityData.target ?? 50);
+            await updateDoc(agilityDrillRef, {
+              progress: Math.min(target, currentProgress + jumpingJacksCount),
+              completed: Math.min(target, currentProgress + jumpingJacksCount) >= target,
+            });
+          }
+        }
+      }
+      
+      // Save workout record for tracking first (needed for monthly streak calculation)
+      const workoutsRef = collection(db, 'users', uid, 'workouts');
+      await addDoc(workoutsRef, {
+        workoutId: workout.id,
+        workoutName: workout.name,
+        completedAt: serverTimestamp(),
+        duration: workout.duration,
+        category: workout.category,
+      });
+      
+      // Update monthly-streak mission (count unique workout days)
+      const monthlyStreakRef = doc(db, 'users', uid, 'missions', 'monthly-streak');
+      const monthlyStreakSnap = await getDoc(monthlyStreakRef);
+      if (monthlyStreakSnap.exists()) {
+        const monthlyData: any = monthlyStreakSnap.data();
+        const periodKey = monthlyData.periodKey || monthKey;
+        if (periodKey === monthKey) {
+          // Get unique workout days this month (now includes the workout we just saved)
+          const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+          const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+          const workoutsQuery = query(
+            workoutsRef,
+            where('completedAt', '>=', monthStart),
+            where('completedAt', '<', monthEnd)
+          );
+          const workoutsSnap = await getDocs(workoutsQuery);
+          const uniqueDays = new Set();
+          workoutsSnap.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data.completedAt) {
+              const workoutDate = data.completedAt.toDate ? data.completedAt.toDate() : new Date(data.completedAt);
+              const dayKey = `${workoutDate.getFullYear()}-${String(workoutDate.getMonth() + 1).padStart(2, '0')}-${String(workoutDate.getDate()).padStart(2, '0')}`;
+              uniqueDays.add(dayKey);
+            }
+          });
+          
+          const currentProgress = uniqueDays.size;
+          const target = Number(monthlyData.target ?? 20);
+          await updateDoc(monthlyStreakRef, {
+            progress: Math.min(target, currentProgress),
+            completed: currentProgress >= target,
+          });
+        }
+      }
+      
+      // Update special-new-year mission (total workouts completed)
+      const specialNewYearRef = doc(db, 'users', uid, 'missions', 'special-new-year');
+      const specialNewYearSnap = await getDoc(specialNewYearRef);
+      if (specialNewYearSnap.exists()) {
+        const specialData: any = specialNewYearSnap.data();
+        const userSnap = await getDoc(doc(db, 'users', uid));
+        const userData: any = userSnap.data();
+        const totalWorkouts = Number(userData.workoutsCompleted ?? 0);
+        const target = Number(specialData.target ?? 100);
+        
+        await updateDoc(specialNewYearRef, {
+          progress: Math.min(target, totalWorkouts),
+          completed: totalWorkouts >= target,
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to update mission progress from workout:', error);
+    }
+  };
+
+  // Initialize and load workout plans from Firebase
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    
+    const initializeWorkoutPlans = async () => {
+      try {
+        const plansRef = collection(db, 'workoutPlans');
+        const snapshot = await getDocs(plansRef);
+        
+        if (snapshot.empty) {
+          // Initialize workout plans in Firebase if they don't exist
+          console.log('[Workouts] Initializing workout plans in Firebase...');
+          const batch = [];
+          for (const plan of defaultWorkoutPlans) {
+            const planRef = doc(db, 'workoutPlans', plan.id);
+            batch.push(setDoc(planRef, plan));
+          }
+          await Promise.all(batch);
+          console.log('[Workouts] Workout plans initialized in Firebase');
+          setWorkoutPlans(defaultWorkoutPlans);
+        } else {
+          // Set up real-time listener for workout plans
+          unsubscribe = onSnapshot(
+            query(plansRef, orderBy('id')),
+            (snapshot) => {
+              const plans: any[] = [];
+              snapshot.forEach((docSnap) => {
+                plans.push({ id: docSnap.id, ...docSnap.data() });
+              });
+              setWorkoutPlans(plans);
+              console.log('[Workouts] Loaded', plans.length, 'workout plans from Firebase');
+            },
+            (error) => {
+              console.warn('[Workouts] Error listening to workout plans:', error);
+              setWorkoutPlans(defaultWorkoutPlans);
+            }
+          );
+        }
+      } catch (error) {
+        console.warn('[Workouts] Failed to load workout plans from Firebase, using defaults:', error);
+        setWorkoutPlans(defaultWorkoutPlans);
+      }
+    };
+
+    initializeWorkoutPlans();
+    
+    return () => {
+      if (unsubscribe) {
+        unsubscribe();
+      }
+    };
+  }, []);
+
   // Base workout plans with simple exercise structures.
   // Some exercises include target reps and a weightFactor that scales suggested
   // weight based on the user's bodyweight.
   // Each major fitness goal has 5 plans, matching the structure you outlined.
-  const workoutPlans = [
+  const defaultWorkoutPlans = [
     // 1. Weight Loss – 5 Plans
     {
       id: 'wl-1',
@@ -942,7 +1196,7 @@ export default function WorkoutsScreen() {
     setNextExerciseName(null);
   };
 
-  const handleNextExercise = () => {
+  const handleNextExercise = async () => {
     if (!activeWorkout || !activeWorkout.exercises || activeWorkout.exercises.length === 0) {
       return;
     }
@@ -979,6 +1233,42 @@ export default function WorkoutsScreen() {
         return;
       }
 
+      // Track workout completion in Firebase and update missions
+      if (user) {
+        // Use IIFE to handle async operations
+        (async () => {
+          try {
+            const userRef = doc(db, 'users', user.uid);
+            
+            // Use atomic increment to avoid version conflicts
+            // Retry up to 3 times if there's a version conflict
+            let retries = 3;
+            while (retries > 0) {
+              try {
+                await updateDoc(userRef, {
+                  workoutsCompleted: firestoreIncrement(1),
+                  lastWorkoutCompletedAt: serverTimestamp(),
+                });
+                break; // Success, exit retry loop
+              } catch (error: any) {
+                retries--;
+                if (retries === 0 || error?.code !== 'failed-precondition') {
+                  throw error; // Re-throw if not a version conflict or out of retries
+                }
+                // Wait a bit before retrying
+                await new Promise(resolve => setTimeout(resolve, 100));
+              }
+            }
+            
+            // Update mission progress based on workout completion
+            await updateMissionProgressFromWorkout(user.uid, activeWorkout);
+          } catch (error) {
+            console.warn('Failed to track workout completion:', error);
+            // Still show completion alert even if tracking fails
+          }
+        })();
+      }
+      
       Alert.alert('Workout complete', 'You finished all required exercises in this plan.');
       stopWorkout();
     }
@@ -998,7 +1288,7 @@ export default function WorkoutsScreen() {
   }, [activeWorkout, activeStartAt, isPaused]);
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView ref={scrollViewRef} style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Workouts</Text>
         <Text style={styles.subtitle}>
@@ -1036,7 +1326,13 @@ export default function WorkoutsScreen() {
             Number(log.reps || 0) >= currentExercise.targetReps;
 
           return (
-            <View style={styles.activeWorkoutContainer}>
+            <View 
+              style={styles.activeWorkoutContainer}
+              onLayout={(event) => {
+                const { y } = event.nativeEvent.layout;
+                setActiveWorkoutContainerY(y);
+              }}
+            >
               <Text style={styles.activeWorkoutTitle}>Active Workout</Text>
               {nextExerciseName && (
                 <View style={styles.nextExerciseBanner}>
@@ -1167,45 +1463,49 @@ export default function WorkoutsScreen() {
       )}
 
       {/* Filters */}
-      <View style={styles.filtersContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-          {['all', 'cardio', 'strength', 'mixed'].map((c) => (
-            <TouchableOpacity
-              key={c}
-              style={[styles.filterButton, selectedCategory === c && styles.filterSelected]}
-              onPress={() => setSelectedCategory(c)}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+        {['all', 'cardio', 'strength', 'mixed'].map((c) => (
+          <TouchableOpacity
+            key={c}
+            style={[
+              styles.filterButton,
+              selectedCategory === c && styles.filterSelected,
+            ]}
+            onPress={() => setSelectedCategory(c)}
+          >
+            <Text
+              style={[
+                styles.filterText,
+                selectedCategory === c && styles.filterTextSelected,
+              ]}
             >
-              <Text
-                style={[
-                  styles.filterText,
-                  selectedCategory === c && styles.filterTextSelected,
-                ]}
-              >
-                {c.charAt(0).toUpperCase() + c.slice(1)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+              {c.charAt(0).toUpperCase() + c.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-          {['all', 'beginner', 'intermediate', 'advanced'].map((d) => (
-            <TouchableOpacity
-              key={d}
-              style={[styles.filterButton, selectedDifficulty === d && styles.filterSelected]}
-              onPress={() => setSelectedDifficulty(d)}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+        {['all', 'beginner', 'intermediate', 'advanced'].map((d) => (
+          <TouchableOpacity
+            key={d}
+            style={[
+              styles.filterButton,
+              selectedDifficulty === d && styles.filterSelected,
+            ]}
+            onPress={() => setSelectedDifficulty(d)}
+          >
+            <Text
+              style={[
+                styles.filterText,
+                selectedDifficulty === d && styles.filterTextSelected,
+              ]}
             >
-              <Text
-                style={[
-                  styles.filterText,
-                  selectedDifficulty === d && styles.filterTextSelected,
-                ]}
-              >
-                {d.charAt(0).toUpperCase() + d.slice(1)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+              {d.charAt(0).toUpperCase() + d.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
 
       <View style={styles.workoutsContainer}>
         <Text style={styles.sectionTitle}>Workout Plans</Text>
@@ -1363,8 +1663,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
   },
-  filtersContainer: { padding: 20, paddingTop: 10 },
-  filterRow: { marginBottom: 10 },
+  filterContainer: { paddingHorizontal: 20, paddingBottom: 20 },
   filterButton: {
     backgroundColor: palette.surface,
     borderRadius: 20,
@@ -1374,9 +1673,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
-  filterSelected: { backgroundColor: palette.primary },
-  filterText: { color: palette.textSecondary, fontSize: 14 },
-  filterTextSelected: { color: palette.textPrimary, fontWeight: '600' },
+  filterSelected: {
+    backgroundColor: palette.primary,
+    borderColor: palette.primary,
+  },
+  filterText: { fontSize: 14, fontWeight: '500', color: palette.textSecondary },
+  filterTextSelected: { color: palette.textPrimary },
   workoutsContainer: { padding: 20, paddingTop: 0 },
   sectionTitle: { fontSize: 20, fontWeight: 'bold', color: palette.textPrimary, marginBottom: 16 },
   workoutCard: {

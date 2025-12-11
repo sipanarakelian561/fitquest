@@ -6,6 +6,7 @@ import { useNavigation } from '@react-navigation/native';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { regenerateEnergy, initializeEnergy } from '../services/Energy';
 
 export default function TopHUD() {
   const navigation = useNavigation();
@@ -18,12 +19,19 @@ export default function TopHUD() {
 
   // quests & energy state
   const [dailyQuestsCompleted, setDailyQuestsCompleted] = useState(0);
-  const [dailyQuestsTarget, setDailyQuestsTarget] = useState(3);
+  const [dailyQuestsTarget, setDailyQuestsTarget] = useState(4);
   const [energy, setEnergy] = useState(0);
   const [maxEnergy, setMaxEnergy] = useState(25);
+  const [questsCompleted, setQuestsCompleted] = useState(false);
 
   useEffect(() => {
     if (!user) return;
+
+    // Initialize energy for new users
+    initializeEnergy(user.uid);
+
+    // Regenerate energy on mount
+    regenerateEnergy(user.uid);
 
     const ref = doc(db, 'users', user.uid);
     const unsub = onSnapshot(ref, (snap) => {
@@ -44,14 +52,25 @@ export default function TopHUD() {
       );
 
       //added: read quests + energy
-      setDailyQuestsCompleted(Number(d.dailyQuestsCompleted ?? 0));
-      setDailyQuestsTarget(Number(d.dailyQuestsTarget ?? 3));
+      const completed = Number(d.dailyQuestsCompleted ?? 0);
+      const target = Number(d.dailyQuestsTarget ?? 4);
+      setDailyQuestsCompleted(completed);
+      setDailyQuestsTarget(target);
+      setQuestsCompleted(completed >= target && target > 0);
 
       setEnergy(Number(d.energy ?? 0));
       setMaxEnergy(Number(d.maxEnergy ?? 25));
     });
 
-    return unsub;
+    // Regenerate energy every 10 minutes
+    const energyInterval = setInterval(() => {
+      regenerateEnergy(user.uid);
+    }, 10 * 60 * 1000); // 10 minutes
+
+    return () => {
+      unsub();
+      clearInterval(energyInterval);
+    };
   }, [user]);
 
   const progress = useMemo(() => {
@@ -94,16 +113,22 @@ export default function TopHUD() {
       {/* Right Icons */}
       <View style={styles.rightIcons}>
         {/* Quests */}
-        <View style={styles.iconBox}>
+        <TouchableOpacity
+          style={styles.iconBox}
+          onPress={() => navigation.navigate('Quests')}
+        >
           <Ionicons
-            name="alert-circle-outline"
+            name={questsCompleted ? "checkmark-circle" : "alert-circle-outline"}
             size={22}
-            color={palette.textSecondary}
+            color={questsCompleted ? "#4ade80" : palette.textSecondary}
           />
-          <Text style={styles.iconLabel}>
+          <Text style={[
+            styles.iconLabel,
+            questsCompleted && styles.iconLabelCompleted
+          ]}>
             {dailyQuestsCompleted} / {dailyQuestsTarget}
           </Text>
-        </View>
+        </TouchableOpacity>
 
         {/* Energy */}
         <View style={styles.iconBox}>
@@ -204,5 +229,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: palette.textSecondary,
     marginTop: 2,
+  },
+  iconLabelCompleted: {
+    color: '#4ade80',
+    fontWeight: '600',
   },
  });

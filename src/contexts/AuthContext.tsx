@@ -83,6 +83,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
+  // Periodically check and update push token (tokens can change after app reinstall/update)
+  useEffect(() => {
+    if (!user || Platform.OS === 'web') return;
+
+    // Check token on mount and periodically
+    const checkAndUpdateToken = async () => {
+      try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (status !== 'granted') return;
+
+        const currentToken = (await Notifications.getExpoPushTokenAsync()).data;
+        if (!currentToken) return;
+
+        // Get stored token from Firebase
+        const userDoc = await getDoc(doc(db, 'users', user.uid));
+        const storedToken = userDoc.data()?.expoPushToken;
+
+        // Update if token changed or doesn't exist
+        if (storedToken !== currentToken) {
+          console.log('[PushToken] Token changed or missing, updating Firebase');
+          console.log('[PushToken] Old token:', storedToken);
+          console.log('[PushToken] New token:', currentToken);
+          await setDoc(
+            doc(db, 'users', user.uid),
+            { expoPushToken: currentToken },
+            { merge: true }
+          );
+          console.log('[PushToken] Successfully updated token in Firebase');
+        } else {
+          console.log('[PushToken] Token is up to date');
+        }
+      } catch (error) {
+        console.warn('[PushToken] Failed to check/update token:', error);
+      }
+    };
+
+    // Check immediately
+    checkAndUpdateToken();
+
+    // Check periodically (every 24 hours) in case token changes
+    const interval = setInterval(checkAndUpdateToken, 24 * 60 * 60 * 1000);
+
+    return () => clearInterval(interval);
+  }, [user]);
+
   const signIn = async (email: string, password: string) => {
     try {
       await signInWithEmailAndPassword(auth, email, password);
