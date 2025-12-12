@@ -13,7 +13,7 @@ import {
   PermissionsAndroid,
 } from 'react-native';
 import { launchCamera, launchImageLibrary, CameraOptions, ImageLibraryOptions } from 'react-native-image-picker';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import SettingsModal from '../components/SettingsModal';
@@ -41,6 +41,18 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [volume, setVolume] = useState(50);
 
+  // Stats and upgrade points
+  const [level, setLevel] = useState(1);
+  const [baseStrength, setBaseStrength] = useState(0);
+  const [baseStamina, setBaseStamina] = useState(0);
+  const [baseEndurance, setBaseEndurance] = useState(0);
+  const [baseAgility, setBaseAgility] = useState(0);
+  const [upgradePoints, setUpgradePoints] = useState(0);
+  const [workoutsCompleted, setWorkoutsCompleted] = useState(0);
+  const [strengthScore, setStrengthScore] = useState(0);
+  const [enduranceScore, setEnduranceScore] = useState(0);
+  const [questBuffMultiplier, setQuestBuffMultiplier] = useState(1);
+
   const { user, logout } = useAuth();
 
   const fitnessGoals = [
@@ -53,6 +65,50 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
 
   useEffect(() => {
     loadUserProfile();
+  }, [user]);
+
+  // Real-time listener for stats and upgrade points
+  useEffect(() => {
+    if (!user) return;
+    const userRef = doc(db, 'users', user.uid);
+    const unsubscribe = onSnapshot(userRef, (snap) => {
+      const data = snap.data() || {};
+      setLevel(Number(data.level ?? 1));
+      setBaseStrength(Number(data.baseStrength ?? 0));
+      setBaseStamina(Number(data.baseStamina ?? 0));
+      setBaseEndurance(Number(data.baseEndurance ?? 0));
+      setBaseAgility(Number(data.baseAgility ?? 0));
+      setUpgradePoints(Number(data.statUpgradePoints ?? 0));
+      setFitnessGoal(data.fitnessGoal || '');
+      setWorkoutsCompleted(Number(data.workoutsCompleted ?? 0));
+      setStrengthScore(Number(data.strengthScore ?? 0));
+      setEnduranceScore(Number(data.enduranceScore ?? 0));
+      
+      // Check if quest buff has expired (2 hours)
+      const multiplier = typeof data.questBuffMultiplier === 'number' ? data.questBuffMultiplier : 1;
+      const buffAppliedAt = data.questBuffAppliedAt;
+      
+      if (multiplier === 1.1 && buffAppliedAt) {
+        const now = Date.now();
+        const buffTime = new Date(buffAppliedAt).getTime();
+        const twoHoursInMs = 2 * 60 * 60 * 1000;
+        
+        if (now - buffTime > twoHoursInMs) {
+          // Buff expired, reset to 1
+          updateDoc(userRef, {
+            questBuffMultiplier: 1,
+          }).catch(() => {
+            // Ignore errors
+          });
+          setQuestBuffMultiplier(1);
+        } else {
+          setQuestBuffMultiplier(1.1);
+        }
+      } else {
+        setQuestBuffMultiplier(multiplier);
+      }
+    });
+    return () => unsubscribe();
   }, [user]);
 
   // Proactively request gallery permission so the picker is ready on Android
@@ -250,6 +306,92 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     return `${tdeeGoal} kcal/day`;
   };
 
+  // Calculate base stats (matching BattleScreen exactly)
+  const calculateStats = () => {
+    // Base attributes (fixed, not scaling with level)
+    const base = 5;
+    // Add user's base stat upgrades (only way stats increase)
+    let strength = base + baseStrength;
+    let stamina = base + baseStamina;
+    let endurance = base + baseEndurance;
+    let agility = base + baseAgility;
+
+    // Apply fitness goal bonuses
+    switch (fitnessGoal) {
+      case 'Weight Loss':
+        endurance += 4;
+        stamina += 3;
+        break;
+      case 'Muscle Gain':
+        strength += 5;
+        stamina += 2;
+        break;
+      case 'General Fitness':
+        strength += 2;
+        stamina += 2;
+        endurance += 2;
+        agility += 2;
+        break;
+      case 'Endurance Training':
+        endurance += 6;
+        stamina += 3;
+        break;
+      case 'Strength Training':
+        strength += 6;
+        endurance += 1;
+        break;
+    }
+
+    // Workouts-based bonuses (matching BattleScreen)
+    strength += Math.floor(strengthScore / 10);
+    stamina += Math.floor(workoutsCompleted / 5);
+    endurance += Math.floor(enduranceScore / 10);
+
+    // Daily quest buff (matching BattleScreen)
+    const questBuff = questBuffMultiplier;
+
+    strength = Math.max(1, Math.round(strength * questBuff));
+    stamina = Math.max(1, Math.round(stamina * questBuff));
+    endurance = Math.max(1, Math.round(endurance * questBuff));
+    agility = Math.max(1, Math.round(agility * questBuff));
+
+    return { strength, stamina, endurance, agility };
+  };
+
+  const stats = calculateStats();
+
+  // Upgrade a stat
+  const upgradeStat = async (statName: 'strength' | 'stamina' | 'endurance' | 'agility') => {
+    if (!user || upgradePoints <= 0) {
+      Alert.alert('No Upgrade Points', 'You need upgrade points to increase stats. Level up to earn upgrade points!');
+      return;
+    }
+
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(userRef);
+        if (!snap.exists()) throw new Error('User not found');
+        
+        const data = snap.data() || {};
+        const currentPoints = Number(data.statUpgradePoints ?? 0);
+        if (currentPoints <= 0) throw new Error('No upgrade points available');
+
+        const statField = `base${statName.charAt(0).toUpperCase() + statName.slice(1)}` as 'baseStrength' | 'baseStamina' | 'baseEndurance' | 'baseAgility';
+        const currentStat = Number(data[statField] ?? 0);
+
+        tx.update(userRef, {
+          [statField]: currentStat + 1,
+          statUpgradePoints: currentPoints - 1,
+        });
+      });
+
+      Alert.alert('Success!', `${statName.charAt(0).toUpperCase() + statName.slice(1)} increased by 1!`);
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'Failed to upgrade stat');
+    }
+  };
+
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.scrollContainer}>
@@ -294,6 +436,88 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
                 <Text style={styles.subText}>Base TDEE: {tdee} kcal/day</Text>
               )}
             </View>
+          )}
+        </View>
+
+        {/* Stats Section */}
+        <View style={styles.statsContainer}>
+          <View style={styles.statsHeader}>
+            <Text style={styles.statsTitle}>Battle Stats</Text>
+            {upgradePoints > 0 && (
+              <View style={styles.upgradePointsBadge}>
+                <Text style={styles.upgradePointsText}>{upgradePoints} Upgrade Point{upgradePoints > 1 ? 's' : ''}</Text>
+              </View>
+            )}
+          </View>
+
+          {/* Strength */}
+          <View style={styles.statRow}>
+            <View style={styles.statInfo}>
+              <Text style={styles.statLabel}>Strength</Text>
+              <Text style={styles.statValue}>{stats.strength}</Text>
+            </View>
+            {upgradePoints > 0 && (
+              <TouchableOpacity
+                style={styles.upgradeButton}
+                onPress={() => upgradeStat('strength')}
+              >
+                <Text style={styles.upgradeButtonText}>+1</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Stamina */}
+          <View style={styles.statRow}>
+            <View style={styles.statInfo}>
+              <Text style={styles.statLabel}>Stamina</Text>
+              <Text style={styles.statValue}>{stats.stamina}</Text>
+            </View>
+            {upgradePoints > 0 && (
+              <TouchableOpacity
+                style={styles.upgradeButton}
+                onPress={() => upgradeStat('stamina')}
+              >
+                <Text style={styles.upgradeButtonText}>+1</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Endurance */}
+          <View style={styles.statRow}>
+            <View style={styles.statInfo}>
+              <Text style={styles.statLabel}>Endurance</Text>
+              <Text style={styles.statValue}>{stats.endurance}</Text>
+            </View>
+            {upgradePoints > 0 && (
+              <TouchableOpacity
+                style={styles.upgradeButton}
+                onPress={() => upgradeStat('endurance')}
+              >
+                <Text style={styles.upgradeButtonText}>+1</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Agility */}
+          <View style={styles.statRow}>
+            <View style={styles.statInfo}>
+              <Text style={styles.statLabel}>Agility</Text>
+              <Text style={styles.statValue}>{stats.agility}</Text>
+            </View>
+            {upgradePoints > 0 && (
+              <TouchableOpacity
+                style={styles.upgradeButton}
+                onPress={() => upgradeStat('agility')}
+              >
+                <Text style={styles.upgradeButtonText}>+1</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {upgradePoints === 0 && (
+            <Text style={styles.noUpgradePointsText}>
+              Level up to earn upgrade points!
+            </Text>
           )}
         </View>
 
@@ -526,4 +750,52 @@ const styles = StyleSheet.create({
   logoutButton: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#e74c3c' },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   logoutButtonText: { color: '#e74c3c', fontSize: 16, fontWeight: '600' },
+
+  statsContainer: {
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: palette.border,
+  },
+  statsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  statsTitle: { fontSize: 20, fontWeight: 'bold', color: palette.textPrimary },
+  upgradePointsBadge: {
+    backgroundColor: palette.primary,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  upgradePointsText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  statRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: palette.border,
+  },
+  statInfo: { flex: 1 },
+  statLabel: { fontSize: 16, color: palette.textSecondary, marginBottom: 4 },
+  statValue: { fontSize: 24, fontWeight: 'bold', color: palette.textPrimary },
+  upgradeButton: {
+    backgroundColor: palette.primary,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  upgradeButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  noUpgradePointsText: {
+    textAlign: 'center',
+    color: palette.textSecondary,
+    fontSize: 14,
+    marginTop: 8,
+    fontStyle: 'italic',
+  },
 });

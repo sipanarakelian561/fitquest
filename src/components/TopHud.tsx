@@ -39,7 +39,7 @@ export default function TopHUD() {
 
       const lvl = Number(d.level) || 1;
       const curXp = Number(d.xp) || 0;
-      const next = Number(d.xpToNext) || Math.max(100, lvl * 1000);
+      const next = Number(d.xpToNext) || Math.max(100, lvl * 300);
 
       setLevel(lvl);
       setXp(curXp);

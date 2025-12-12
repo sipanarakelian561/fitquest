@@ -1463,7 +1463,7 @@ export default function WorkoutsScreen() {
       )}
 
       {/* Filters */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainerFirst}>
         {['all', 'cardio', 'strength', 'mixed'].map((c) => (
           <TouchableOpacity
             key={c}
@@ -1663,6 +1663,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
   },
+  filterContainerFirst: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
   filterContainer: { paddingHorizontal: 20, paddingBottom: 20 },
   filterButton: {
     backgroundColor: palette.surface,

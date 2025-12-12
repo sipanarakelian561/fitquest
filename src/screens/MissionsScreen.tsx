@@ -49,7 +49,7 @@ interface Mission {
 
 //xp curve helper keeps it consistent with HUD
 const xpNeededForLevel = (level: number): number => {
-  return Math.max(100, level * 1000);
+  return Math.max(100, level * 300);
 };
 
 export default function MissionsScreen({ navigation }: MissionsScreenProps) {
@@ -711,16 +711,23 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
                   );
 
                   // Handles level ups
+                  let levelsGained = 0;
                   while (xp >= xpToNext) {
                     xp -= xpToNext;
                     level += 1;
+                    levelsGained += 1;
                     xpToNext = xpNeededForLevel(level);
                   }
+
+                  // Award 1 upgrade point per level gained
+                  const currentUpgradePoints = Number(data.statUpgradePoints ?? 0);
+                  const newUpgradePoints = currentUpgradePoints + levelsGained;
 
                   tx.update(userRef, {
                     xp,
                     level,
                     xpToNext,
+                    statUpgradePoints: newUpgradePoints,
                   });
                   
                   // Check if user leveled up and send notification
@@ -729,7 +736,7 @@ export default function MissionsScreen({ navigation }: MissionsScreenProps) {
                     setTimeout(() => {
                       sendNotification(
                         'Level Up! 🚀',
-                        `Congratulations! You reached level ${level}!`
+                        `Congratulations! You reached level ${level}! You earned ${levelsGained} upgrade point${levelsGained > 1 ? 's' : ''}!`
                       );
                     }, 100);
                   }

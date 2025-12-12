@@ -4,7 +4,7 @@ import { doc, runTransaction } from 'firebase/firestore';
 
 function xpNeededForLevel(level: number): number {
   // example XP curve – adjust as needed
-  return Math.max(100, level * 1000);
+  return Math.max(100, level * 300);
 }
 
 export async function rewardMission(userId: string, missionXpReward: number) {

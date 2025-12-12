@@ -177,7 +177,8 @@ export default function QuestModal({
             (squatsDone >= squatsGoal || squatsDone >= 50) &&
             runDoneKm >= runGoal;
 
-          const questMultiplier = completedAll ? 1.1 : 0.8;
+          // Quest buff is always 1.1 (10% increase) when completed, only lasts 2 hours
+          const questMultiplier = completedAll ? 1.1 : 1;
 
           if (user) {
             // Check previous multiplier and update (async)
@@ -187,12 +188,24 @@ export default function QuestModal({
                 const userSnap = await getDoc(userRef);
                 const prevMultiplier = userSnap.exists() ? (userSnap.data() as any)?.questBuffMultiplier : 1;
                 
-                await updateDoc(userRef, {
-                  questBuffMultiplier: questMultiplier,
-                  questLastResetAt: new Date().toISOString(),
-                  dailyQuestsCompleted: 0, // Reset at midnight
-                  dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
-                });
+                // Only set buff if all quests are completed
+                if (completedAll) {
+                  await updateDoc(userRef, {
+                    questBuffMultiplier: 1.1,
+                    questBuffAppliedAt: new Date().toISOString(), // Store timestamp when buff is applied
+                    questLastResetAt: new Date().toISOString(),
+                    dailyQuestsCompleted: 0, // Reset at midnight
+                    dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
+                  });
+                } else {
+                  // Reset buff if not all completed
+                  await updateDoc(userRef, {
+                    questBuffMultiplier: 1,
+                    questLastResetAt: new Date().toISOString(),
+                    dailyQuestsCompleted: 0, // Reset at midnight
+                    dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
+                  });
+                }
                 
                 // Send notification if quest was just completed
                 if (completedAll && prevMultiplier !== 1.1) {
@@ -400,10 +413,17 @@ export default function QuestModal({
           const userSnap = await getDoc(userRef);
           const currentMultiplier = userSnap.exists() ? (userSnap.data() as any)?.questBuffMultiplier : 1;
           
-          // Only update if not already at 1.1 (to avoid unnecessary updates)
-          if (currentMultiplier !== 1.1) {
+          // Check if buff has expired (2 hours = 7200000 ms)
+          const buffAppliedAt = userSnap.exists() ? (userSnap.data() as any)?.questBuffAppliedAt : null;
+          const now = Date.now();
+          const twoHoursInMs = 2 * 60 * 60 * 1000;
+          const buffExpired = buffAppliedAt && (now - new Date(buffAppliedAt).getTime()) > twoHoursInMs;
+          
+          // Only update if not already at 1.1 or if buff has expired (to avoid unnecessary updates)
+          if (currentMultiplier !== 1.1 || buffExpired) {
             await updateDoc(userRef, {
               questBuffMultiplier: 1.1,
+              questBuffAppliedAt: new Date().toISOString(), // Store timestamp when buff is applied
               dailyQuestsCompleted: questsCompleted,
               dailyQuestsTarget: 4, // 4 quests: pushups, situps, squats, run
             });

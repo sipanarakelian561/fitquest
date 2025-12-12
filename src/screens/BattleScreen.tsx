@@ -66,13 +66,37 @@ export default function BattleScreen() {
   }, [xp, xpToNext]);
 
 
-  // Quest buff/penalty from daily quest system
-  const questBuffMultiplier =
-    typeof userProfile?.questBuffMultiplier === 'number'
-      ? userProfile.questBuffMultiplier
-      : 1;
-  const hasQuestBuff = questBuffMultiplier !== 1;
-  const questBuffPercent = Math.round((questBuffMultiplier - 1) * 100);
+  // Quest buff/penalty from daily quest system (10% increase, lasts 2 hours)
+  const questBuffMultiplier = useMemo(() => {
+    if (!userProfile) return 1;
+    
+    const multiplier = typeof userProfile.questBuffMultiplier === 'number' ? userProfile.questBuffMultiplier : 1;
+    const buffAppliedAt = userProfile.questBuffAppliedAt;
+    
+    // Check if buff has expired (2 hours = 7200000 ms)
+    if (multiplier === 1.1 && buffAppliedAt) {
+      const now = Date.now();
+      const buffTime = new Date(buffAppliedAt).getTime();
+      const twoHoursInMs = 2 * 60 * 60 * 1000;
+      
+      if (now - buffTime > twoHoursInMs) {
+        // Buff expired, reset to 1
+        if (user) {
+          updateDoc(doc(db, 'users', user.uid), {
+            questBuffMultiplier: 1,
+          }).catch(() => {
+            // Ignore errors
+          });
+        }
+        return 1;
+      }
+    }
+    
+    return multiplier;
+  }, [userProfile, user]);
+  
+  const hasQuestBuff = questBuffMultiplier === 1.1;
+  const questBuffPercent = hasQuestBuff ? 10 : 0;
 
   // Subscribe to this user's profile and core stats
   useEffect(() => {
@@ -101,7 +125,7 @@ export default function BattleScreen() {
       setUserProfile(data);
       const lvl = Number(data.level ?? 1);
       const curXp = Number(data.xp ?? 0);
-      const next = Number(data.xpToNext ?? Math.max(100, lvl * 1000));
+      const next = Number(data.xpToNext ?? Math.max(100, lvl * 300));
       
       setLevel(lvl);
       setXp(curXp);
@@ -211,6 +235,62 @@ export default function BattleScreen() {
     return () => unsubscribe();
   }, [user]);
 
+  // Update battle stats when equipped items change during an active battle
+  useEffect(() => {
+    if (!user || !currentBattle || currentBattle.status !== 'active' || !userProfile) return;
+    
+    const updateBattleStats = async () => {
+      try {
+        const currentBonus = await getEquippedBattleBonuses(user.uid);
+        const baseMyStats = deriveBattleStats(userProfile);
+        const currentStats = currentBattle.players[user.uid];
+        
+        // Calculate new max HP with equipment bonus
+        const newMaxHp = baseMyStats.maxHp + currentBonus.hp;
+        const oldMaxHp = currentStats?.maxHp ?? baseMyStats.maxHp;
+        const hpDifference = newMaxHp - oldMaxHp;
+        
+        // Calculate new current HP: add the HP difference to current HP, capped at new max
+        const currentHp = currentStats?.hp ?? oldMaxHp;
+        const newHp = Math.min(newMaxHp, currentHp + hpDifference);
+        
+        // Recalculate stats with current equipment
+        const updatedMyStats = {
+          ...baseMyStats,
+          strength: baseMyStats.strength + currentBonus.strength,
+          stamina: baseMyStats.stamina + currentBonus.stamina,
+          endurance: baseMyStats.endurance + currentBonus.endurance,
+          agility: baseMyStats.agility + currentBonus.agility,
+          maxHp: newMaxHp,
+          hp: newHp,
+        };
+        
+        // Only update if stats actually changed
+        if (
+          currentStats &&
+          (currentStats.strength !== updatedMyStats.strength ||
+           currentStats.stamina !== updatedMyStats.stamina ||
+           currentStats.endurance !== updatedMyStats.endurance ||
+           currentStats.agility !== updatedMyStats.agility ||
+           currentStats.maxHp !== updatedMyStats.maxHp ||
+           currentStats.hp !== updatedMyStats.hp)
+        ) {
+          const battleRef = doc(db, 'battles', currentBattle.id);
+          await updateDoc(battleRef, {
+            [`players.${user.uid}`]: {
+              ...currentBattle.players[user.uid],
+              ...updatedMyStats,
+            },
+          });
+        }
+      } catch (error) {
+        console.warn('Failed to update battle stats with equipment:', error);
+      }
+    };
+    
+    updateBattleStats();
+  }, [equipBonus, currentBattle?.id, userProfile, user?.uid]);
+
   // Load other users as potential opponents
   useEffect(() => {
     if (!user) {
@@ -292,12 +372,13 @@ export default function BattleScreen() {
     const lvl = Number(profile?.level ?? level ?? 1);
     const goal = profile?.fitnessGoal || 'General Fitness';
 
-    // Base attributes scale lightly with level
-    const base = 5 + lvl;
-    let strength = base;
-    let stamina = base;
-    let endurance = base;
-    let agility = base;
+    // Base attributes (fixed, not scaling with level)
+    const base = 5;
+    // Add user's base stat upgrades (only way stats increase)
+    let strength = base + Number(profile?.baseStrength ?? 0);
+    let stamina = base + Number(profile?.baseStamina ?? 0);
+    let endurance = base + Number(profile?.baseEndurance ?? 0);
+    let agility = base + Number(profile?.baseAgility ?? 0);
 
     // Specialize by fitness goal
     switch (goal) {
@@ -336,11 +417,20 @@ export default function BattleScreen() {
     stamina += Math.floor(workoutsCompleted / 5);
     endurance += Math.floor(enduranceScore / 10);
 
-    // Daily quest buff (from QuestModal / quests system)
-    const questBuff =
-      typeof profile?.questBuffMultiplier === 'number'
-        ? profile.questBuffMultiplier
-        : 1;
+    // Daily quest buff (from QuestModal / quests system) - 10% increase, lasts 2 hours
+    let questBuff = typeof profile?.questBuffMultiplier === 'number' ? profile.questBuffMultiplier : 1;
+    
+    // Check if buff has expired (2 hours = 7200000 ms)
+    if (questBuff === 1.1 && profile?.questBuffAppliedAt) {
+      const now = Date.now();
+      const buffTime = new Date(profile.questBuffAppliedAt).getTime();
+      const twoHoursInMs = 2 * 60 * 60 * 1000;
+      
+      if (now - buffTime > twoHoursInMs) {
+        // Buff expired, reset to 1
+        questBuff = 1;
+      }
+    }
 
     strength = Math.max(1, Math.round(strength * questBuff));
     stamina = Math.max(1, Math.round(stamina * questBuff));
@@ -586,7 +676,65 @@ export default function BattleScreen() {
   // Perform a turn: attack or defend
   const performTurn = async (action: 'attack' | 'defend') => {
     if (!user || !currentBattle || !isMyTurn) return;
-    const { me, opp, oppUid } = getMyAndOpponent();
+    
+    // Recalculate stats with current equipped items to ensure gear bonuses are applied
+    let me, opp, oppUid;
+    if (currentBattle.status === 'active') {
+      // Get current equipped bonuses
+      const currentBonus = await getEquippedBattleBonuses(user.uid);
+      const baseMyStats = deriveBattleStats(userProfile);
+      const currentStats = currentBattle.players[user.uid];
+      
+      // Calculate new max HP with equipment bonus
+      const newMaxHp = baseMyStats.maxHp + currentBonus.hp;
+      const oldMaxHp = currentStats?.maxHp ?? baseMyStats.maxHp;
+      const hpDifference = newMaxHp - oldMaxHp;
+      
+      // Calculate new current HP: add the HP difference to current HP, capped at new max
+      const currentHp = currentStats?.hp ?? oldMaxHp;
+      const newHp = Math.min(newMaxHp, currentHp + hpDifference);
+      
+      // Recalculate my stats with current equipment
+      const updatedMyStats = {
+        ...baseMyStats,
+        strength: baseMyStats.strength + currentBonus.strength,
+        stamina: baseMyStats.stamina + currentBonus.stamina,
+        endurance: baseMyStats.endurance + currentBonus.endurance,
+        agility: baseMyStats.agility + currentBonus.agility,
+        maxHp: newMaxHp,
+        hp: newHp,
+      };
+      
+      // Update battle document with recalculated stats
+      const battleRef = doc(db, 'battles', currentBattle.id);
+      await updateDoc(battleRef, {
+        [`players.${user.uid}`]: {
+          ...currentBattle.players[user.uid],
+          ...updatedMyStats,
+        },
+      });
+      
+      // Refresh battle data
+      const updatedBattle = { ...currentBattle };
+      updatedBattle.players[user.uid] = {
+        ...updatedBattle.players[user.uid],
+        ...updatedMyStats,
+      };
+      setCurrentBattle(updatedBattle);
+      
+      // Get updated stats
+      me = updatedMyStats;
+      oppUid = currentBattle.attackerUid === user.uid 
+        ? currentBattle.defenderUid 
+        : currentBattle.attackerUid;
+      opp = updatedBattle.players[oppUid];
+    } else {
+      const result = getMyAndOpponent();
+      me = result.me;
+      opp = result.opp;
+      oppUid = result.oppUid;
+    }
+    
     if (!me || !opp || !oppUid) return;
 
     // Determine energy cost based on action and weapon
@@ -620,14 +768,36 @@ export default function BattleScreen() {
     const battleRef = doc(db, 'battles', currentBattle.id);
 
     if (action === 'attack') {
-      const baseDamage = 5 + me.strength;
-      const mitigation = Math.max(0, Math.floor(opp.stamina * 0.5));
-      let damage = Math.max(1, baseDamage - mitigation);
+      // NEW DAMAGE SYSTEM:
+      // Strength: Increases damage per hit
+      // Stamina: Determines number of hits per attack (1 hit per 10 stamina, minimum 1)
+      // Endurance & Agility: Reduce incoming damage (applied on defense)
+      
+      const baseDamagePerHit = 5 + me.strength;
+      const numberOfHits = Math.max(1, Math.floor(me.stamina / 10));
+      
+      // Calculate damage reduction from opponent's endurance and agility
+      const enduranceReduction = Math.floor(opp.endurance * 0.3); // 0.3 damage reduction per endurance point
+      const agilityReduction = Math.floor(opp.agility * 0.2); // 0.2 damage reduction per agility point
+      const totalReduction = enduranceReduction + agilityReduction;
+      
+      // Calculate total damage across all hits
+      let totalDamage = 0;
+      const hitDamages: number[] = [];
+      
+      for (let i = 0; i < numberOfHits; i++) {
+        // Small random variance per hit (0.85 to 1.15 multiplier)
+        const variance = 0.85 + Math.random() * 0.3;
+        let hitDamage = Math.round(baseDamagePerHit * variance);
+        
+        // Apply damage reduction
+        hitDamage = Math.max(1, hitDamage - totalReduction);
+        
+        hitDamages.push(hitDamage);
+        totalDamage += hitDamage;
+      }
 
-      // Small random variance like Pokémon crits
-      damage = Math.round(damage * (0.85 + Math.random() * 0.3));
-
-      const newHp = Math.max(0, opp.hp - damage);
+      const newHp = Math.max(0, opp.hp - totalDamage);
       const status = newHp <= 0 ? 'completed' : 'active';
       const nextTurnUid = newHp <= 0 ? null : oppUid;
 
@@ -640,7 +810,9 @@ export default function BattleScreen() {
           type: 'attack',
           actorUid: user.uid,
           targetUid: oppUid,
-          damage,
+          damage: totalDamage,
+          numberOfHits: numberOfHits,
+          hitDamages: hitDamages,
           createdAt: serverTimestamp(),
         },
         updatedAt: serverTimestamp(),
@@ -650,13 +822,61 @@ export default function BattleScreen() {
         // Winner reward: XP + a rare item
         try {
           const userRef = doc(db, 'users', user.uid);
-          const snap = await getDoc(userRef);
-          const data: any = snap.exists() ? snap.data() : {};
-          const currentXp = Number(data.xp ?? 0);
-          const currentWins = Number(data.battleWins ?? 0);
-          await updateDoc(userRef, {
-            xp: currentXp + 150,
-            battleWins: currentWins + 1,
+          
+          // Handle XP gain and level ups with upgrade points
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(userRef);
+            if (!snap.exists()) throw new Error('User not found');
+            
+            const data: any = snap.data() || {};
+            let level = Number(data.level ?? 1);
+            const previousLevel = level;
+            let xp = Number(data.xp ?? 0) + 400;
+            let xpToNext = Number(data.xpToNext ?? Math.max(100, level * 300));
+            
+            // Helper function for XP needed (same as MissionsScreen)
+            const xpNeededForLevel = (lvl: number) => Math.max(100, lvl * 300);
+            
+            // Handles level ups
+            let levelsGained = 0;
+            while (xp >= xpToNext) {
+              xp -= xpToNext;
+              level += 1;
+              levelsGained += 1;
+              xpToNext = xpNeededForLevel(level);
+            }
+            
+            // Award 1 upgrade point per level gained + 1 for winning the battle
+            const currentUpgradePoints = Number(data.statUpgradePoints ?? 0);
+            const newUpgradePoints = currentUpgradePoints + levelsGained + 1; // +1 for battle win
+            
+            const currentWins = Number(data.battleWins ?? 0);
+            
+            tx.update(userRef, {
+              xp,
+              level,
+              xpToNext,
+              battleWins: currentWins + 1,
+              statUpgradePoints: newUpgradePoints,
+            });
+            
+            // Notify if leveled up
+            if (level > previousLevel) {
+              setTimeout(() => {
+                sendNotification(
+                  'Level Up! 🚀',
+                  `Congratulations! You reached level ${level}! You earned ${levelsGained + 1} upgrade point${levelsGained + 1 > 1 ? 's' : ''} (${levelsGained} from leveling + 1 from battle win)!`
+                );
+              }, 100);
+            } else {
+              // Notify about battle win upgrade point even if no level up
+              setTimeout(() => {
+                sendNotification(
+                  'Battle Won! ⚔️',
+                  `You won the battle! You earned 1 upgrade point!`
+                );
+              }, 100);
+            }
           });
           
           // Update weekly-battle-arena mission progress
@@ -805,10 +1025,18 @@ export default function BattleScreen() {
           <View style={styles.logBox}>
             <Text style={styles.logTitle}>Last move</Text>
             {last.type === 'attack' ? (
-              <Text style={styles.logText}>
-                {last.actorUid === user?.uid ? 'You' : 'Opponent'} attacked and dealt{' '}
-                {last.damage} damage!
-              </Text>
+              <View>
+                <Text style={styles.logText}>
+                  {last.actorUid === user?.uid ? 'You' : 'Opponent'} attacked{' '}
+                  {last.numberOfHits && last.numberOfHits > 1 ? `(${last.numberOfHits} hits) ` : ''}
+                  and dealt {last.damage} damage!
+                </Text>
+                {last.hitDamages && last.hitDamages.length > 1 && (
+                  <Text style={styles.logText}>
+                    Hits: {last.hitDamages.join(', ')}
+                  </Text>
+                )}
+              </View>
             ) : (
               <Text style={styles.logText}>
                 {last.actorUid === user?.uid ? 'You' : 'Opponent'} defended and recovered{' '}
