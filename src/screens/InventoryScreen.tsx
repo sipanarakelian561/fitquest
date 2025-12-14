@@ -44,7 +44,8 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
 
-  const categories = ['all', 'equipment', 'consumables', 'achievements', 'special'];
+  // REMOVED: 'achievements'
+  const categories = ['all', 'equipment', 'consumables', 'special'];
 
   useEffect(() => {
     if (!user) {
@@ -56,6 +57,10 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
       const list: InventoryItem[] = [];
       snapshot.forEach((docSnap) => {
         const data: any = docSnap.data();
+
+        // Optional: also prevent achievements items from showing even if they exist in Firestore
+        if (data.category === 'achievements') return;
+
         list.push({
           id: docSnap.id,
           name: data.name ?? 'Unknown Item',
@@ -83,7 +88,6 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
   const useItem = async (item: InventoryItem) => {
     if (!user) return;
     try {
-      // Log item use to activity
       await addDoc(collection(db, 'users', user.uid, 'activity'), {
         type: 'item_use',
         title: 'Used Item',
@@ -91,16 +95,11 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
         createdAt: serverTimestamp(),
       });
 
-      // If item is a consumable, remove it from inventory after use
       if (item.category === 'consumables') {
         const itemRef = doc(db, 'users', user.uid, 'inventory', item.id);
         if (item.quantity > 1) {
-          // Decrement quantity if more than 1
-          await updateDoc(itemRef, {
-            quantity: item.quantity - 1,
-          });
+          await updateDoc(itemRef, { quantity: item.quantity - 1 });
         } else {
-          // Remove item completely if quantity is 1
           await deleteDoc(itemRef);
         }
       }
@@ -120,6 +119,9 @@ export default function InventoryScreen({ navigation }: InventoryScreenProps) {
   };
 
   const filteredItems = inventoryItems.filter((item) => {
+    // REMOVED: achievements from showing via filter
+    if (item.category === 'achievements') return false;
+
     const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
