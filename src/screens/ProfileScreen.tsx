@@ -13,16 +13,18 @@ import {
   PermissionsAndroid,
 } from 'react-native';
 import { launchCamera, launchImageLibrary, CameraOptions, ImageLibraryOptions } from 'react-native-image-picker';
-import { doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import SettingsModal from '../components/SettingsModal';
 import app from '../config/firebase';
 import { getStorage as getWebStorage, ref as webStorageRef, uploadBytes, getDownloadURL as webGetDownloadURL } from 'firebase/storage';
 
 interface ProfileScreenProps {
   navigation: any;
 }
+
+type Gender = 'Male' | 'Female' | 'Other' | '';
+type ActivityLevel = 'Sedentary' | 'Light' | 'Active' | 'Very Active' | '';
 
 export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const [firstName, setFirstName] = useState('');
@@ -31,27 +33,24 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   const [height, setHeight] = useState('');
   const [weight, setWeight] = useState('');
   const [fitnessGoal, setFitnessGoal] = useState('');
+
+  const [gender, setGender] = useState<Gender>('');
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>('');
+
+  // NEW: lifts
+  const [squat, setSquat] = useState('');
+  const [bench, setBench] = useState('');
+  const [deadlift, setDeadlift] = useState('');
+
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Edit Settings mode
   const [isEditing, setIsEditing] = useState(false);
 
   const [tdee, setTdee] = useState<number | null>(null);
   const [tdeeGoal, setTdeeGoal] = useState<number | null>(null);
 
-  const [settingsVisible, setSettingsVisible] = useState(false);
-  const [volume, setVolume] = useState(50);
-
-  // Stats and upgrade points
-  const [level, setLevel] = useState(1);
-  const [baseStrength, setBaseStrength] = useState(0);
-  const [baseStamina, setBaseStamina] = useState(0);
-  const [baseEndurance, setBaseEndurance] = useState(0);
-  const [baseAgility, setBaseAgility] = useState(0);
-  const [upgradePoints, setUpgradePoints] = useState(0);
-  const [workoutsCompleted, setWorkoutsCompleted] = useState(0);
-  const [strengthScore, setStrengthScore] = useState(0);
-  const [enduranceScore, setEnduranceScore] = useState(0);
-  const [questBuffMultiplier, setQuestBuffMultiplier] = useState(1);
 
   const { user, logout } = useAuth();
 
@@ -63,55 +62,13 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     'Strength Training',
   ];
 
+  const genders: Gender[] = ['Male', 'Female', 'Other'];
+  const activityLevels: ActivityLevel[] = ['Sedentary', 'Light', 'Active', 'Very Active'];
+
   useEffect(() => {
     loadUserProfile();
   }, [user]);
 
-  // Real-time listener for stats and upgrade points
-  useEffect(() => {
-    if (!user) return;
-    const userRef = doc(db, 'users', user.uid);
-    const unsubscribe = onSnapshot(userRef, (snap) => {
-      const data = snap.data() || {};
-      setLevel(Number(data.level ?? 1));
-      setBaseStrength(Number(data.baseStrength ?? 0));
-      setBaseStamina(Number(data.baseStamina ?? 0));
-      setBaseEndurance(Number(data.baseEndurance ?? 0));
-      setBaseAgility(Number(data.baseAgility ?? 0));
-      setUpgradePoints(Number(data.statUpgradePoints ?? 0));
-      setFitnessGoal(data.fitnessGoal || '');
-      setWorkoutsCompleted(Number(data.workoutsCompleted ?? 0));
-      setStrengthScore(Number(data.strengthScore ?? 0));
-      setEnduranceScore(Number(data.enduranceScore ?? 0));
-      
-      // Check if quest buff has expired (2 hours)
-      const multiplier = typeof data.questBuffMultiplier === 'number' ? data.questBuffMultiplier : 1;
-      const buffAppliedAt = data.questBuffAppliedAt;
-      
-      if (multiplier === 1.1 && buffAppliedAt) {
-        const now = Date.now();
-        const buffTime = new Date(buffAppliedAt).getTime();
-        const twoHoursInMs = 2 * 60 * 60 * 1000;
-        
-        if (now - buffTime > twoHoursInMs) {
-          // Buff expired, reset to 1
-          updateDoc(userRef, {
-            questBuffMultiplier: 1,
-          }).catch(() => {
-            // Ignore errors
-          });
-          setQuestBuffMultiplier(1);
-        } else {
-          setQuestBuffMultiplier(1.1);
-        }
-      } else {
-        setQuestBuffMultiplier(multiplier);
-      }
-    });
-    return () => unsubscribe();
-  }, [user]);
-
-  // Proactively request gallery permission so the picker is ready on Android
   useEffect(() => {
     (async () => {
       if (Platform.OS === 'android') {
@@ -120,12 +77,38 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     })();
   }, []);
 
+  const calculateTDEE = (g: Gender, w: number, h: number, a: number, activity: ActivityLevel) => {
+    let bmr: number | null = null;
+    if (g === 'Male') bmr = 88.36 + 13.4 * w + 4.8 * h - 5.7 * a;
+    else if (g === 'Female') bmr = 447.6 + 9.2 * w + 3.1 * h - 4.3 * a;
+    else return null;
+
+    const multiplier =
+      activity === 'Sedentary' ? 1.2 :
+      activity === 'Light' ? 1.375 :
+      activity === 'Active' ? 1.55 :
+      activity === 'Very Active' ? 1.725 : 1;
+
+    return Math.round(bmr * multiplier);
+  };
+
+  const calculateTDEEGoal = (baseTDEE: number | null, goal: string) => {
+    if (!baseTDEE) return null;
+    switch (goal) {
+      case 'Weight Loss': return Math.round(baseTDEE * 0.8);
+      case 'Muscle Gain': return Math.round(baseTDEE * 1.15);
+      case 'General Fitness': return baseTDEE;
+      default: return baseTDEE;
+    }
+  };
+
   const loadUserProfile = async () => {
     if (!user) return;
     try {
       const userDoc = await getDoc(doc(db, 'users', user.uid));
       if (userDoc.exists()) {
-        const userData = userDoc.data();
+        const userData: any = userDoc.data();
+
         setFirstName(userData.firstName || '');
         setLastName(userData.lastName || '');
         setAge(userData.age?.toString() || '');
@@ -134,9 +117,16 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
         setFitnessGoal(userData.fitnessGoal || '');
         setProfileImage(userData.profileImage || null);
 
-        // 🔹 New calorie stats
-        setTdee(userData.tdee || null);
-        setTdeeGoal(userData.tdeeGoal || null);
+        setGender((userData.gender as Gender) || '');
+        setActivityLevel((userData.activityLevel as ActivityLevel) || '');
+
+        // NEW: lifts
+        setSquat(userData.squat != null ? String(userData.squat) : '');
+        setBench(userData.bench != null ? String(userData.bench) : '');
+        setDeadlift(userData.deadlift != null ? String(userData.deadlift) : '');
+
+        setTdee(typeof userData.tdee === 'number' ? userData.tdee : null);
+        setTdeeGoal(typeof userData.tdeeGoal === 'number' ? userData.tdeeGoal : null);
       }
     } catch (error) {
       console.error('Error loading profile:', error);
@@ -203,6 +193,7 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   };
 
   const showImagePicker = () => {
+    if (!isEditing) return;
     Alert.alert('Select Profile Picture', 'Choose how you want to set your profile picture', [
       { text: 'Camera', onPress: takePhoto },
       { text: 'Photo Library', onPress: pickImage },
@@ -211,7 +202,10 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
   };
 
   const handleSaveProfile = async () => {
-    if (!firstName || !lastName || !age || !height || !weight || !fitnessGoal) {
+    if (
+      !firstName || !lastName || !age || !height || !weight || !fitnessGoal ||
+      !gender || !activityLevel
+    ) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
@@ -219,21 +213,62 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
       Alert.alert('Error', 'User not authenticated');
       return;
     }
+
+    const parsedAge = parseInt(age, 10);
+    const parsedHeight = parseFloat(height);
+    const parsedWeight = parseFloat(weight);
+
+    if (Number.isNaN(parsedAge) || Number.isNaN(parsedHeight) || Number.isNaN(parsedWeight)) {
+      Alert.alert('Error', 'Age, height, and weight must be valid numbers.');
+      return;
+    }
+
+    // NEW: lifts parsing (optional)
+    const parsedSquat = squat ? parseFloat(squat) : null;
+    const parsedBench = bench ? parseFloat(bench) : null;
+    const parsedDeadlift = deadlift ? parseFloat(deadlift) : null;
+
+    if (
+      (squat && Number.isNaN(parsedSquat)) ||
+      (bench && Number.isNaN(parsedBench)) ||
+      (deadlift && Number.isNaN(parsedDeadlift))
+    ) {
+      Alert.alert('Error', 'Squat, Bench, and Deadlift must be valid numbers.');
+      return;
+    }
+
+    const newTdee = calculateTDEE(gender, parsedWeight, parsedHeight, parsedAge, activityLevel);
+    const newTdeeGoal = calculateTDEEGoal(newTdee, fitnessGoal);
+
     setLoading(true);
     try {
       const userProfile = {
         firstName,
         lastName,
-        age: parseInt(age),
-        height: parseFloat(height),
-        weight: parseFloat(weight),
+        gender,
+        activityLevel,
+        age: parsedAge,
+        height: parsedHeight,
+        weight: parsedWeight,
         fitnessGoal,
+        tdee: newTdee,
+        tdeeGoal: newTdeeGoal,
+
+        // NEW: lifts saved into the user doc
+        squat: parsedSquat,
+        bench: parsedBench,
+        deadlift: parsedDeadlift,
+
         updatedAt: new Date(),
       };
+
       await setDoc(doc(db, 'users', user.uid), userProfile, { merge: true });
+
+      setTdee(newTdee);
+      setTdeeGoal(newTdeeGoal);
+
       Alert.alert('Success!', 'Your profile has been updated successfully!');
       setIsEditing(false);
-      loadUserProfile();
     } catch (error: any) {
       Alert.alert('Error', 'Failed to update profile: ' + error.message);
     } finally {
@@ -297,7 +332,6 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     }
   };
 
-  // 🔹 helper: generate a calorie message
   const getCalorieMessage = () => {
     if (!tdeeGoal) return 'Calories not available';
     if (fitnessGoal === 'Weight Loss') return `${tdeeGoal} kcal/day (cutting)`;
@@ -306,111 +340,28 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     return `${tdeeGoal} kcal/day`;
   };
 
-  // Calculate base stats (matching BattleScreen exactly)
-  const calculateStats = () => {
-    // Base attributes (fixed, not scaling with level)
-    const base = 5;
-    // Add user's base stat upgrades (only way stats increase)
-    let strength = base + baseStrength;
-    let stamina = base + baseStamina;
-    let endurance = base + baseEndurance;
-    let agility = base + baseAgility;
-
-    // Apply fitness goal bonuses
-    switch (fitnessGoal) {
-      case 'Weight Loss':
-        endurance += 4;
-        stamina += 3;
-        break;
-      case 'Muscle Gain':
-        strength += 5;
-        stamina += 2;
-        break;
-      case 'General Fitness':
-        strength += 2;
-        stamina += 2;
-        endurance += 2;
-        agility += 2;
-        break;
-      case 'Endurance Training':
-        endurance += 6;
-        stamina += 3;
-        break;
-      case 'Strength Training':
-        strength += 6;
-        endurance += 1;
-        break;
-    }
-
-    // Workouts-based bonuses (matching BattleScreen)
-    strength += Math.floor(strengthScore / 10);
-    stamina += Math.floor(workoutsCompleted / 5);
-    endurance += Math.floor(enduranceScore / 10);
-
-    // Daily quest buff (matching BattleScreen)
-    const questBuff = questBuffMultiplier;
-
-    strength = Math.max(1, Math.round(strength * questBuff));
-    stamina = Math.max(1, Math.round(stamina * questBuff));
-    endurance = Math.max(1, Math.round(endurance * questBuff));
-    agility = Math.max(1, Math.round(agility * questBuff));
-
-    return { strength, stamina, endurance, agility };
-  };
-
-  const stats = calculateStats();
-
-  // Upgrade a stat
-  const upgradeStat = async (statName: 'strength' | 'stamina' | 'endurance' | 'agility') => {
-    if (!user || upgradePoints <= 0) {
-      Alert.alert('No Upgrade Points', 'You need upgrade points to increase stats. Level up to earn upgrade points!');
-      return;
-    }
-
-    try {
-      const userRef = doc(db, 'users', user.uid);
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(userRef);
-        if (!snap.exists()) throw new Error('User not found');
-        
-        const data = snap.data() || {};
-        const currentPoints = Number(data.statUpgradePoints ?? 0);
-        if (currentPoints <= 0) throw new Error('No upgrade points available');
-
-        const statField = `base${statName.charAt(0).toUpperCase() + statName.slice(1)}` as 'baseStrength' | 'baseStamina' | 'baseEndurance' | 'baseAgility';
-        const currentStat = Number(data[statField] ?? 0);
-
-        tx.update(userRef, {
-          [statField]: currentStat + 1,
-          statUpgradePoints: currentPoints - 1,
-        });
-      });
-
-      Alert.alert('Success!', `${statName.charAt(0).toUpperCase() + statName.slice(1)} increased by 1!`);
-    } catch (error: any) {
-      Alert.alert('Error', error?.message || 'Failed to upgrade stat');
-    }
-  };
-
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => navigation.navigate('MainTabs', { screen: 'Home' })}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.navigate('MainTabs', { screen: 'Home' })}
+          >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.title}>Profile</Text>
-          <TouchableOpacity style={styles.editButton} onPress={() => setIsEditing(!isEditing)}>
-            <Text style={styles.editButtonText}>{isEditing ? 'Cancel' : 'Edit'}</Text>
-          </TouchableOpacity>
+
+          <Text style={styles.titleCentered} pointerEvents="none">
+            Profile
+          </Text>
+          {/* Spacer keeps title visually centered */}
+          <View style={styles.headerSpacer} />
         </View>
+
 
         {/* Profile Picture */}
         <View style={styles.profileImageContainer}>
-          <TouchableOpacity
-            style={styles.profileImageWrapper}
-            onPress={showImagePicker}
-          >
+          <TouchableOpacity style={styles.profileImageWrapper} onPress={showImagePicker}>
             {profileImage ? (
               <Image source={{ uri: profileImage }} style={styles.profileImage} />
             ) : (
@@ -425,250 +376,219 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
             )}
           </TouchableOpacity>
 
-          {/* 🔹 Calorie Stats Display */}
+          {/* Calorie Stats Display */}
           {tdeeGoal && (
             <View style={styles.calorieCard}>
               <Text style={styles.calorieHeader}>Calorie Statistics</Text>
-              <Text style={styles.calorieText}>
-                {getCalorieMessage()}
-              </Text>
-              {tdee && (
-                <Text style={styles.subText}>Base TDEE: {tdee} kcal/day</Text>
-              )}
+              <Text style={styles.calorieText}>{getCalorieMessage()}</Text>
+              {tdee && <Text style={styles.subText}>Base TDEE: {tdee} kcal/day</Text>}
             </View>
           )}
         </View>
 
-        {/* Stats Section */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statsHeader}>
-            <Text style={styles.statsTitle}>Battle Stats</Text>
-            {upgradePoints > 0 && (
-              <View style={styles.upgradePointsBadge}>
-                <Text style={styles.upgradePointsText}>{upgradePoints} Upgrade Point{upgradePoints > 1 ? 's' : ''}</Text>
+        {/* NEW: Lifts section (between calorie stats and Edit Settings button) */}
+        <View style={styles.liftsCard}>
+          <Text style={styles.liftsHeader}>Your Lifts</Text>
+
+          <View style={styles.liftsRow}>
+            <View style={styles.liftInputWrap}>
+              <Text style={styles.liftsLabel}>Squat</Text>
+              <TextInput
+                style={[styles.liftsInput, !isEditing && styles.inputDisabled]}
+                value={squat}
+                onChangeText={setSquat}
+                keyboardType="numeric"
+                editable={isEditing}
+                placeholder="lbs"
+                placeholderTextColor={palette.textSecondary}
+              />
+            </View>
+
+            <View style={styles.liftInputWrap}>
+              <Text style={styles.liftsLabel}>Bench</Text>
+              <TextInput
+                style={[styles.liftsInput, !isEditing && styles.inputDisabled]}
+                value={bench}
+                onChangeText={setBench}
+                keyboardType="numeric"
+                editable={isEditing}
+                placeholder="lbs"
+                placeholderTextColor={palette.textSecondary}
+              />
+            </View>
+
+            <View style={styles.liftInputWrap}>
+              <Text style={styles.liftsLabel}>Deadlift</Text>
+              <TextInput
+                style={[styles.liftsInput, !isEditing && styles.inputDisabled]}
+                value={deadlift}
+                onChangeText={setDeadlift}
+                keyboardType="numeric"
+                editable={isEditing}
+                placeholder="lbs"
+                placeholderTextColor={palette.textSecondary}
+              />
+            </View>
+          </View>
+
+          {!isEditing && <Text style={styles.liftsHint}>Tap “Edit Settings” to update lifts.</Text>}
+        </View>
+
+        {/* HIDE ALL PROFILE FIELDS unless Edit Settings is on */}
+        {isEditing && (
+          <View style={styles.form}>
+            {/* Name Row */}
+            <View style={styles.row}>
+              <View style={[styles.inputContainer, styles.halfWidth]}>
+                <Text style={styles.label}>First Name</Text>
+                <TextInput style={styles.input} value={firstName} onChangeText={setFirstName} />
               </View>
-            )}
-          </View>
-
-          {/* Strength */}
-          <View style={styles.statRow}>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Strength</Text>
-              <Text style={styles.statValue}>{stats.strength}</Text>
+              <View style={[styles.inputContainer, styles.halfWidth]}>
+                <Text style={styles.label}>Last Name</Text>
+                <TextInput style={styles.input} value={lastName} onChangeText={setLastName} />
+              </View>
             </View>
-            {upgradePoints > 0 && (
-              <TouchableOpacity
-                style={styles.upgradeButton}
-                onPress={() => upgradeStat('strength')}
-              >
-                <Text style={styles.upgradeButtonText}>+1</Text>
-              </TouchableOpacity>
-            )}
-          </View>
 
-          {/* Stamina */}
-          <View style={styles.statRow}>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Stamina</Text>
-              <Text style={styles.statValue}>{stats.stamina}</Text>
-            </View>
-            {upgradePoints > 0 && (
-              <TouchableOpacity
-                style={styles.upgradeButton}
-                onPress={() => upgradeStat('stamina')}
-              >
-                <Text style={styles.upgradeButtonText}>+1</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Endurance */}
-          <View style={styles.statRow}>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Endurance</Text>
-              <Text style={styles.statValue}>{stats.endurance}</Text>
-            </View>
-            {upgradePoints > 0 && (
-              <TouchableOpacity
-                style={styles.upgradeButton}
-                onPress={() => upgradeStat('endurance')}
-              >
-                <Text style={styles.upgradeButtonText}>+1</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Agility */}
-          <View style={styles.statRow}>
-            <View style={styles.statInfo}>
-              <Text style={styles.statLabel}>Agility</Text>
-              <Text style={styles.statValue}>{stats.agility}</Text>
-            </View>
-            {upgradePoints > 0 && (
-              <TouchableOpacity
-                style={styles.upgradeButton}
-                onPress={() => upgradeStat('agility')}
-              >
-                <Text style={styles.upgradeButtonText}>+1</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {upgradePoints === 0 && (
-            <Text style={styles.noUpgradePointsText}>
-              Level up to earn upgrade points!
-            </Text>
-          )}
-        </View>
-
-        {/* Profile Form */}
-        <View style={styles.form}>
-          {/* Name Row */}
-          <View style={styles.row}>
-            <View style={[styles.inputContainer, styles.halfWidth]}>
-              <Text style={styles.label}>First Name</Text>
-              <TextInput
-                style={[styles.input, !isEditing && styles.inputDisabled]}
-                value={firstName}
-                onChangeText={setFirstName}
-                editable={isEditing}
-              />
-            </View>
-            <View style={[styles.inputContainer, styles.halfWidth]}>
-              <Text style={styles.label}>Last Name</Text>
-              <TextInput
-                style={[styles.input, !isEditing && styles.inputDisabled]}
-                value={lastName}
-                onChangeText={setLastName}
-                editable={isEditing}
-              />
-            </View>
-          </View>
-
-          {/* Age / Height Row */}
-          <View style={styles.row}>
-            <View style={[styles.inputContainer, styles.halfWidth]}>
-              <Text style={styles.label}>Age</Text>
-              <TextInput
-                style={[styles.input, !isEditing && styles.inputDisabled]}
-                value={age}
-                onChangeText={setAge}
-                keyboardType="numeric"
-                editable={isEditing}
-              />
-            </View>
-            <View style={[styles.inputContainer, styles.halfWidth]}>
-              <Text style={styles.label}>Height (cm)</Text>
-              <TextInput
-                style={[styles.input, !isEditing && styles.inputDisabled]}
-                value={height}
-                onChangeText={setHeight}
-                keyboardType="numeric"
-                editable={isEditing}
-              />
-            </View>
-          </View>
-
-          {/* Weight */}
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Weight (kg)</Text>
-            <TextInput
-              style={[styles.input, !isEditing && styles.inputDisabled]}
-              value={weight}
-              onChangeText={setWeight}
-              keyboardType="numeric"
-              editable={isEditing}
-            />
-          </View>
-
-          {/* Fitness Goal */}
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Fitness Goal</Text>
-            <View style={styles.goalContainer}>
-              {fitnessGoals.map((goal) => (
-                <TouchableOpacity
-                  key={goal}
-                  style={[
-                    styles.goalButton,
-                    fitnessGoal === goal && styles.goalButtonSelected,
-                    !isEditing && styles.goalButtonDisabled,
-                  ]}
-                  onPress={() => isEditing && setFitnessGoal(goal)}
-                  disabled={!isEditing}
-                >
-                  <Text
-                    style={[
-                      styles.goalButtonText,
-                      fitnessGoal === goal && styles.goalButtonTextSelected,
-                    ]}
+            {/* Gender */}
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Gender</Text>
+              <View style={styles.goalContainer}>
+                {genders.map((g) => (
+                  <TouchableOpacity
+                    key={g}
+                    style={[styles.goalButton, gender === g && styles.goalButtonSelected]}
+                    onPress={() => setGender(g)}
+                    disabled={loading}
                   >
-                    {goal}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text style={[styles.goalButtonText, gender === g && styles.goalButtonTextSelected]}>{g}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          </View>
 
-          {isEditing && (
+            {/* Activity Level */}
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Workout Frequency</Text>
+              <View style={styles.goalContainer}>
+                {activityLevels.map((lvl) => (
+                  <TouchableOpacity
+                    key={lvl}
+                    style={[styles.goalButton, activityLevel === lvl && styles.goalButtonSelected]}
+                    onPress={() => setActivityLevel(lvl)}
+                    disabled={loading}
+                  >
+                    <Text style={[styles.goalButtonText, activityLevel === lvl && styles.goalButtonTextSelected]}>{lvl}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Age / Height Row */}
+            <View style={styles.row}>
+              <View style={[styles.inputContainer, styles.halfWidth]}>
+                <Text style={styles.label}>Age</Text>
+                <TextInput style={styles.input} value={age} onChangeText={setAge} keyboardType="numeric" />
+              </View>
+              <View style={[styles.inputContainer, styles.halfWidth]}>
+                <Text style={styles.label}>Height (cm)</Text>
+                <TextInput style={styles.input} value={height} onChangeText={setHeight} keyboardType="numeric" />
+              </View>
+            </View>
+
+            {/* Weight */}
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Weight (kg)</Text>
+              <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="numeric" />
+            </View>
+
+            {/* Fitness Goal */}
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Fitness Goal</Text>
+              <View style={styles.goalContainer}>
+                {fitnessGoals.map((goal) => (
+                  <TouchableOpacity
+                    key={goal}
+                    style={[styles.goalButton, fitnessGoal === goal && styles.goalButtonSelected]}
+                    onPress={() => setFitnessGoal(goal)}
+                    disabled={loading}
+                  >
+                    <Text style={[styles.goalButtonText, fitnessGoal === goal && styles.goalButtonTextSelected]}>{goal}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Save */}
             <TouchableOpacity style={[styles.button, styles.primaryButton]} onPress={handleSaveProfile} disabled={loading}>
               <Text style={styles.buttonText}>{loading ? 'Saving...' : 'Save Changes'}</Text>
             </TouchableOpacity>
-          )}
+          </View>
+        )}
 
-          {/* Settings / Logout */}
-          <TouchableOpacity style={[styles.button, styles.settingsButton]} onPress={() => setSettingsVisible(true)}>
-            <Text style={styles.buttonText}>Settings</Text>
-          </TouchableOpacity>
+        {/* Bottom: Edit Settings button (where Settings used to be) */}
+        <TouchableOpacity
+          style={[styles.button, styles.primaryButton]}
+          onPress={() => setIsEditing(!isEditing)}
+          disabled={loading}
+        >
+          <Text style={styles.buttonText}>{isEditing ? 'Cancel Editing' : 'Edit Settings'}</Text>
+        </TouchableOpacity>
 
-          <TouchableOpacity style={[styles.button, styles.logoutButton]} onPress={handleLogout}>
-            <Text style={styles.logoutButtonText}>Logout</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Settings Modal */}
-        <SettingsModal
-          visible={settingsVisible}
-          onClose={() => setSettingsVisible(false)}
-          volume={volume}
-          setVolume={setVolume}
-        />
+        {/* Logout */}
+        <TouchableOpacity style={[styles.button, styles.logoutButton]} onPress={handleLogout} disabled={loading}>
+          <Text style={styles.logoutButtonText}>Logout</Text>
+        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const palette = {
-    background: '#0a1543',   // main deep blue background
-    surface: '#132a73',      // secondary section background
-    border: '#19327f',       // border/divider
-    primary: '#1b45d7',      // primary accent
-    highlight: '#021fa0',    // interactive accent
-    textPrimary: '#ffffff',  // readable white
-    textSecondary: '#b0c4ff',// muted blue-gray
-  };
+  background: '#0a1543',
+  surface: '#132a73',
+  border: '#19327f',
+  primary: '#1b45d7',
+  highlight: '#021fa0',
+  textPrimary: '#ffffff',
+  textSecondary: '#b0c4ff',
+};
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.background },
   scrollContainer: { flexGrow: 1, padding: 20, paddingTop: 40 },
 
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 30,
-  },
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  marginBottom: 30,
+  position: 'relative', // ensure absolute children position correctly
+},
+
+backButton: {
+  marginRight: 10,
+  padding: 6,
+  zIndex: 2,           // keep it above the centered title
+},
+
+  titleCentered: {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  textAlign: 'center',
+  fontSize: 28,
+  fontWeight: 'bold',
+  color: palette.textPrimary,
+},
+
+headerSpacer: {
+  width: 32, // roughly matches back button width
+},
+
   title: { fontSize: 28, fontWeight: 'bold', color: palette.textPrimary },
-  editButton: {
-    backgroundColor: palette.primary,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  editButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  backButton: { marginRight: 10, padding: 6 },
   backArrow: { fontSize: 24, color: palette.textPrimary, fontWeight: 'bold' },
 
-  profileImageContainer: { alignItems: 'center', marginBottom: 30 },
+  profileImageContainer: { alignItems: 'center', marginBottom: 20 },
   profileImageWrapper: { position: 'relative' },
   profileImage: {
     width: 120,
@@ -713,6 +633,53 @@ const styles = StyleSheet.create({
   calorieText: { fontSize: 15, color: palette.textPrimary, fontWeight: '500' },
   subText: { fontSize: 13, color: palette.textSecondary, marginTop: 4 },
 
+  // NEW: lifts card styles
+  liftsCard: {
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: palette.border,
+    marginBottom: 16,
+  },
+  liftsHeader: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: palette.primary,
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  liftsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  liftInputWrap: { flex: 1 },
+  liftsLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: palette.textSecondary,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  liftsInput: {
+    backgroundColor: palette.background,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    color: palette.textPrimary,
+    textAlign: 'center',
+  },
+  liftsHint: {
+    marginTop: 10,
+    fontSize: 12,
+    color: palette.textSecondary,
+    textAlign: 'center',
+  },
+
   form: { width: '100%' },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   inputContainer: { marginBottom: 20 },
@@ -740,62 +707,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   goalButtonSelected: { backgroundColor: palette.primary, borderColor: palette.primary },
-  goalButtonDisabled: { backgroundColor: '#1a2f66', borderColor: '#274a9a' },
   goalButtonText: { color: palette.textPrimary, fontSize: 14, fontWeight: '500' },
   goalButtonTextSelected: { color: '#fff' },
 
   button: { borderRadius: 12, padding: 16, alignItems: 'center', marginBottom: 16 },
   primaryButton: { backgroundColor: palette.primary },
-  settingsButton: { backgroundColor: palette.highlight },
   logoutButton: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#e74c3c' },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   logoutButtonText: { color: '#e74c3c', fontSize: 16, fontWeight: '600' },
-
-  statsContainer: {
-    backgroundColor: palette.surface,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  statsHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  statsTitle: { fontSize: 20, fontWeight: 'bold', color: palette.textPrimary },
-  upgradePointsBadge: {
-    backgroundColor: palette.primary,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  upgradePointsText: { color: '#fff', fontSize: 12, fontWeight: '600' },
-  statRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
-  },
-  statInfo: { flex: 1 },
-  statLabel: { fontSize: 16, color: palette.textSecondary, marginBottom: 4 },
-  statValue: { fontSize: 24, fontWeight: 'bold', color: palette.textPrimary },
-  upgradeButton: {
-    backgroundColor: palette.primary,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  upgradeButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  noUpgradePointsText: {
-    textAlign: 'center',
-    color: palette.textSecondary,
-    fontSize: 14,
-    marginTop: 8,
-    fontStyle: 'italic',
-  },
 });
